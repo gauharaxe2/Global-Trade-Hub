@@ -1,12 +1,68 @@
 import { Hono } from 'hono'
-import { renderer } from './renderer'
+import { serveStatic } from 'hono/cloudflare-workers'
+import { attachUser } from './lib/middleware'
+import type { AppUser } from './lib/middleware'
 
-const app = new Hono()
+import apiAuth from './routes/api-auth'
+import apiProducts from './routes/api-products'
+import apiCategories from './routes/api-categories'
+import apiSuppliers from './routes/api-suppliers'
+import apiCart from './routes/api-cart'
+import apiOrders from './routes/api-orders'
+import apiRfq from './routes/api-rfq'
+import apiWishlist from './routes/api-wishlist'
+import apiDashboard from './routes/api-dashboard'
 
-app.use(renderer)
+import pagesHome from './routes/pages-home'
+import pagesProducts from './routes/pages-products'
+import pagesProductDetail from './routes/pages-product-detail'
+import pagesSuppliers from './routes/pages-suppliers'
+import pagesRfq from './routes/pages-rfq'
+import pagesCart from './routes/pages-cart'
+import pagesAuth from './routes/pages-auth'
+import pagesDashboard from './routes/pages-dashboard'
 
-app.get('/', (c) => {
-  return c.render(<h1>Hello!</h1>)
+type Bindings = { DB: D1Database }
+type Variables = { user?: AppUser }
+
+const app = new Hono<{ Bindings: Bindings; Variables: Variables }>()
+
+app.use('/static/*', serveStatic({ root: './public' }))
+app.use('*', attachUser)
+
+// ---- API routes ----
+app.route('/api/auth', apiAuth)
+app.route('/api/products', apiProducts)
+app.route('/api/categories', apiCategories)
+app.route('/api/suppliers', apiSuppliers)
+app.route('/api/cart', apiCart)
+app.route('/api/orders', apiOrders)
+app.route('/api/rfq', apiRfq)
+app.route('/api/wishlist', apiWishlist)
+app.route('/api/dashboard', apiDashboard)
+
+// ---- Page routes ----
+app.route('/', pagesHome)
+app.route('/', pagesProducts)
+app.route('/', pagesProductDetail)
+app.route('/', pagesSuppliers)
+app.route('/', pagesRfq)
+app.route('/', pagesCart)
+app.route('/', pagesAuth)
+app.route('/', pagesDashboard)
+
+app.notFound((c) => {
+  return c.html(
+    `<!DOCTYPE html><html><head><title>404 Not Found</title><script src="https://cdn.tailwindcss.com"></script></head>
+    <body class="bg-gray-50 flex items-center justify-center min-h-screen">
+      <div class="text-center">
+        <h1 class="text-6xl font-bold text-gray-300 mb-4">404</h1>
+        <p class="text-gray-500 mb-6">Page not found</p>
+        <a href="/" class="text-orange-500 hover:underline">Go back home</a>
+      </div>
+    </body></html>`,
+    404
+  )
 })
 
 export default app
