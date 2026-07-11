@@ -16,8 +16,9 @@
   - Buyer/Dropshipper Dashboard: order & RFQ overview, wishlist
 
 ## URLs
+- **Production**: https://globaltrade-hub.pages.dev
+- **Latest deployment**: https://4fade9fc.globaltrade-hub.pages.dev
 - **Local Sandbox Preview**: see the service URL provided by the sandbox (port 3000)
-- **Production**: _Not yet deployed — see Deployment section below_
 - **GitHub**: _Not yet connected_
 
 ## Data Architecture
@@ -65,12 +66,14 @@
 5. Deploy to Cloudflare Pages production (see below)
 
 ## Deployment
-- **Platform**: Cloudflare Pages + D1
-- **Status**: ✅ Running locally in sandbox (dev) — production deploy pending
+- **Platform**: Cloudflare Pages + D1 (deployed via the user's own Cloudflare account)
+- **Status**: ✅ **Live in production** at https://globaltrade-hub.pages.dev
+- **Cloudflare Pages project name**: `globaltrade-hub`
+- **D1 database**: `globaltrade-hub-production` (remote, migrated + seeded with full demo dataset — 20 users, 18 suppliers, 35 products, 18 categories)
 - **Local dev**: `npm run build && pm2 start ecosystem.config.cjs` (wrangler pages dev + local D1 SQLite)
-- **Production deploy** requires:
-  1. `npx wrangler d1 create webapp-production` (or reuse existing) → update `database_id` in `wrangler.jsonc`
-  2. `npx wrangler d1 migrations apply webapp-production` (remote)
-  3. `npx wrangler d1 execute webapp-production --file=./seed.sql` (remote, optional demo data)
-  4. `npm run build && npx wrangler pages deploy dist --project-name <project-name>`
-- **Last Updated**: 2026-07-09
+- **Redeploy steps** (after further code changes):
+  1. `npm run build`
+  2. `npx wrangler pages deploy dist --project-name globaltrade-hub`
+  3. If schema changes: add a new file under `migrations/` and run `npx wrangler d1 migrations apply globaltrade-hub-production --remote`
+- **Verified in production**: homepage, product listing/detail, supplier directory, RFQ pages, login/register, cart add/get, session auth (cookie) — all return HTTP 200 with correct data end-to-end.
+- **Last Updated**: 2026-07-11

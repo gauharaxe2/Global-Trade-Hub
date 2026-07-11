@@ -1,14 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "webapp",
+  "name": "globaltrade-hub",
   "compatibility_date": "2026-04-26",
   "pages_build_output_dir": "./dist",
   "compatibility_flags": ["nodejs_compat"],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "webapp-production",
-      "database_id": "local-placeholder-will-be-set-on-deploy"
+      "database_name": "globaltrade-hub-production",
+      "database_id": "3059175b-fef9-4528-8a59-eaaa3e9d6100"
     }
   ]
 }
