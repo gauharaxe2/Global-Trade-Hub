@@ -208,11 +208,14 @@ pages.get('/products/:slug', async (c) => {
             <button id="add-to-cart-btn" data-product-id="${product.id}" class="w-full bg-brand-500 hover:bg-brand-600 text-white font-semibold py-3 rounded-lg transition flex items-center justify-center gap-2">
               <i class="fas fa-cart-plus"></i> Add to Cart
             </button>
-            <button id="contact-supplier-btn" class="w-full border border-navy-800 text-navy-800 hover:bg-navy-50 font-semibold py-3 rounded-lg transition flex items-center justify-center gap-2">
+            <button id="contact-supplier-btn" data-supplier-id="${product.supplier_id}" data-supplier-name="${(product.supplier_name as string).replace(/"/g, '&quot;')}" data-product-id2="${product.id}" data-product-title="${(product.title as string).replace(/"/g, '&quot;')}" class="w-full border border-navy-800 text-navy-800 hover:bg-navy-50 font-semibold py-3 rounded-lg transition flex items-center justify-center gap-2">
               <i class="fas fa-comment-dots"></i> Contact Supplier
             </button>
             <button id="wishlist-toggle-btn" data-product-id="${product.id}" class="w-full border border-gray-200 text-gray-600 hover:bg-gray-50 font-medium py-2.5 rounded-lg transition flex items-center justify-center gap-2 text-sm">
               <i class="far fa-heart"></i> Save to Wishlist
+            </button>
+            <button id="add-to-sourcing-btn" data-product-id="${product.id}" class="hidden w-full border border-gray-200 text-gray-600 hover:bg-gray-50 font-medium py-2.5 rounded-lg transition flex items-center justify-center gap-2 text-sm">
+              <i class="fas fa-magnifying-glass-dollar"></i> Add to Sourcing List
             </button>
           </div>
 

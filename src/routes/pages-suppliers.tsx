@@ -107,7 +107,7 @@ pages.get('/suppliers/:slug', async (c) => {
             <div><span class="font-semibold text-lg">${products.length}</span> <span class="text-navy-300">Products</span></div>
           </div>
         </div>
-        <button id="contact-supplier-page-btn" data-supplier-id="${supplier.id}" class="bg-brand-500 hover:bg-brand-600 text-white font-semibold px-6 py-3 rounded-lg transition shrink-0">
+        <button id="contact-supplier-page-btn" data-supplier-id="${supplier.id}" data-supplier-name="${(supplier.company_name as string).replace(/"/g, '&quot;')}" class="bg-brand-500 hover:bg-brand-600 text-white font-semibold px-6 py-3 rounded-lg transition shrink-0">
           <i class="fas fa-comment-dots mr-2"></i>Contact Supplier
         </button>
       </div>

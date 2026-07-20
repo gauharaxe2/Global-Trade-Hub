@@ -165,3 +165,36 @@ INSERT OR IGNORE INTO rfq_quotes (rfq_id, supplier_id, price, lead_time, message
 (1, 1, 3.20, '20 days', 'We can produce these with laser engraving, MOQ 3000 units. Free samples available for verified buyers.'),
 (1, 8, 3.80, '15 days', 'High quality stainless steel bottles, we specialize in corporate gifting orders with fast turnaround.'),
 (2, 6, 4.00, '18 days', 'Our wireless chargers meet Qi certification standards. We offer dropship fulfillment via our US warehouse partner.');
+
+-- ============================================================
+-- SAMPLE MESSAGING (buyer/dropshipper <-> seller conversations)
+-- ============================================================
+INSERT OR IGNORE INTO conversations (id, buyer_id, seller_user_id, supplier_id, product_id, subject, last_message, buyer_unread, seller_unread) VALUES
+(1, 1, 3, 1, 1, 'Inquiry to Shenzhen Prime Electronics Co., Ltd.', 'Sure, MOQ is 50 units per color and we can ship samples within 5 business days.', 1, 0),
+(2, 2, 3, 1, 3, 'Inquiry to Shenzhen Prime Electronics Co., Ltd.', 'Hi, I would like to know if you support dropshipping to Canada for the Smart Fitness Watch.', 0, 1);
+
+INSERT OR IGNORE INTO conversation_messages (id, conversation_id, sender_id, body) VALUES
+(1, 1, 1, 'Hi, I am interested in your TWS earbuds for private label. What is the MOQ per color variant?'),
+(2, 1, 3, 'Sure, MOQ is 50 units per color and we can ship samples within 5 business days.'),
+(3, 2, 2, 'Hi, I would like to know if you support dropshipping to Canada for the Smart Fitness Watch.');
+
+-- ============================================================
+-- SAMPLE STORE CONNECTIONS (dropshipper demo account)
+-- ============================================================
+INSERT OR IGNORE INTO store_connections (id, user_id, platform, store_name, store_url, status, last_synced_at, last_sync_result, products_synced_count) VALUES
+(1, 2, 'shopify', 'Dana''s Dropship Demo Store', 'dana-demo-store.myshopify.com', 'error', CURRENT_TIMESTAMP, 'Shopify returned HTTP 401. Check your domain and access token.', 0),
+(2, 2, 'amazon', 'Dana Amazon Seller Account', NULL, 'error', CURRENT_TIMESTAMP, 'Amazon Seller Central integration is coming soon. Amazon SP-API requires OAuth + AWS signing — coming soon. Your connection will be saved but sync is not yet available.', 0);
+
+-- ============================================================
+-- SAMPLE PRODUCT LISTINGS
+-- ============================================================
+INSERT OR IGNORE INTO product_listings (id, product_id, store_connection_id, sync_status, error_message) VALUES
+(1, 3, 1, 'error', 'Shopify returned HTTP 401. Check your domain and access token.');
+
+-- ============================================================
+-- SAMPLE SOURCED PRODUCTS (dropshipper's saved sourcing list)
+-- ============================================================
+INSERT OR IGNORE INTO sourced_products (id, user_id, product_id, notes, status, store_connection_id) VALUES
+(1, 2, 3, 'Great margin potential, add lifestyle photos before listing.', 'imported', 1),
+(2, 2, 21, 'Check EN71 cert docs before importing.', 'saved', NULL),
+(3, 2, 26, NULL, 'saved', NULL);

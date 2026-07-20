@@ -12,6 +12,11 @@ import apiOrders from './routes/api-orders'
 import apiRfq from './routes/api-rfq'
 import apiWishlist from './routes/api-wishlist'
 import apiDashboard from './routes/api-dashboard'
+import apiPayments from './routes/api-payments'
+import apiMessages from './routes/api-messages'
+import apiStores from './routes/api-stores'
+import apiListings from './routes/api-listings'
+import apiSourcing from './routes/api-sourcing'
 
 import pagesHome from './routes/pages-home'
 import pagesProducts from './routes/pages-products'
@@ -21,8 +26,10 @@ import pagesRfq from './routes/pages-rfq'
 import pagesCart from './routes/pages-cart'
 import pagesAuth from './routes/pages-auth'
 import pagesDashboard from './routes/pages-dashboard'
+import pagesMessages from './routes/pages-messages'
+import pagesSourcing from './routes/pages-sourcing'
 
-type Bindings = { DB: D1Database }
+type Bindings = { DB: D1Database; STRIPE_SECRET_KEY?: string }
 type Variables = { user?: AppUser }
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>()
@@ -40,6 +47,11 @@ app.route('/api/orders', apiOrders)
 app.route('/api/rfq', apiRfq)
 app.route('/api/wishlist', apiWishlist)
 app.route('/api/dashboard', apiDashboard)
+app.route('/api/payments', apiPayments)
+app.route('/api/messages', apiMessages)
+app.route('/api/stores', apiStores)
+app.route('/api/listings', apiListings)
+app.route('/api/sourcing', apiSourcing)
 
 // ---- Page routes ----
 app.route('/', pagesHome)
@@ -50,6 +62,8 @@ app.route('/', pagesRfq)
 app.route('/', pagesCart)
 app.route('/', pagesAuth)
 app.route('/', pagesDashboard)
+app.route('/', pagesMessages)
+app.route('/', pagesSourcing)
 
 app.notFound((c) => {
   return c.html(

@@ -119,6 +119,10 @@ function navbar(active?: string): string {
           <a href="/wishlist" class="hidden sm:flex w-10 h-10 items-center justify-center rounded-lg hover:bg-gray-100 text-navy-700 relative" title="Wishlist">
             <i class="far fa-heart text-lg"></i>
           </a>
+          <a href="/messages" class="hidden sm:flex w-10 h-10 items-center justify-center rounded-lg hover:bg-gray-100 text-navy-700 relative" title="Messages">
+            <i class="far fa-comment-dots text-lg"></i>
+            <span id="msg-badge" class="hidden absolute -top-1 -right-1 bg-brand-500 text-white text-[10px] font-bold rounded-full w-4.5 h-4.5 min-w-[18px] h-[18px] flex items-center justify-center">0</span>
+          </a>
           <a href="/cart" class="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-100 text-navy-700 relative" title="Cart">
             <i class="fas fa-shopping-cart text-lg"></i>
             <span id="cart-badge" class="hidden absolute -top-1 -right-1 bg-brand-500 text-white text-[10px] font-bold rounded-full w-4.5 h-4.5 min-w-[18px] h-[18px] flex items-center justify-center">0</span>

@@ -45,11 +45,12 @@
                 </div>
                 <div>
                   <label class="text-sm font-medium text-navy-700 block mb-1.5">Payment Method</label>
-                  <select name="payment_method" class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm">
+                  <select name="payment_method" id="payment-method-select" class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm">
+                    <option value="card">Credit / Debit Card (Stripe)</option>
                     <option value="bank_transfer">Bank Transfer / T/T</option>
                     <option value="trade_assurance">Trade Assurance (Escrow)</option>
-                    <option value="credit_card">Credit Card</option>
                   </select>
+                  <p id="payment-mode-note" class="text-xs text-gray-400 mt-1.5"></p>
                 </div>
                 <div>
                   <label class="text-sm font-medium text-navy-700 block mb-1.5">Order Notes</label>
@@ -83,6 +84,17 @@
           </div>
         </div>`;
 
+      // Show which payment mode is active
+      try {
+        const cfg = await axios.get('/api/payments/config');
+        const note = document.getElementById('payment-mode-note');
+        if (cfg.data.provider === 'stripe') {
+          note.innerHTML = '<i class="fas fa-lock mr-1"></i>Secure card payment powered by Stripe.';
+        } else {
+          note.innerHTML = '<i class="fas fa-flask mr-1"></i>Demo mode: card payments are simulated (no real charge) until a live Stripe key is configured.';
+        }
+      } catch (e) {}
+
       document.getElementById('place-order-btn').addEventListener('click', async () => {
         const form = document.getElementById('checkout-form');
         if (!form.checkValidity()) { form.reportValidity(); return; }
@@ -92,7 +104,21 @@
         btn.disabled = true;
         btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Processing...';
         try {
-          await axios.post('/api/orders', payload);
+          const orderRes = await axios.post('/api/orders', payload);
+          const orderIds = (orderRes.data.orders || []).map((o) => o.id);
+
+          if (payload.payment_method === 'card' && orderIds.length) {
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Redirecting to payment...';
+            const payRes = await axios.post('/api/payments/checkout', { order_ids: orderIds });
+            if (payRes.data.provider === 'stripe' && payRes.data.checkout_url) {
+              window.location.href = payRes.data.checkout_url;
+              return;
+            }
+            // Demo mode: payment already marked as succeeded server-side
+            window.location.href = '/order-success?paid=1';
+            return;
+          }
+
           window.location.href = '/order-success';
         } catch (err) {
           GTH.toast(err.response?.data?.error || 'Failed to place order', 'error');

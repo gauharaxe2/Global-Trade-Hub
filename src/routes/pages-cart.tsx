@@ -27,17 +27,17 @@ pages.get('/checkout', async (c) => {
 pages.get('/order-success', async (c) => {
   const content = `
   <div class="max-w-2xl mx-auto px-4 py-24 text-center">
-    <div class="w-20 h-20 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-6">
+    <div id="order-success-icon" class="w-20 h-20 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-6">
       <i class="fas fa-check text-emerald-500 text-3xl"></i>
     </div>
-    <h1 class="font-display font-700 text-2xl text-navy-900 mb-2">Order Placed Successfully!</h1>
-    <p class="text-gray-500 mb-8">Your order has been sent to the supplier(s). You can track its status from your orders page.</p>
+    <h1 id="order-success-title" class="font-display font-700 text-2xl text-navy-900 mb-2">Order Placed Successfully!</h1>
+    <p id="order-success-message" class="text-gray-500 mb-8">Your order has been sent to the supplier(s). You can track its status from your orders page.</p>
     <div class="flex items-center justify-center gap-3">
       <a href="/orders" class="bg-navy-800 hover:bg-navy-900 text-white font-medium px-6 py-3 rounded-lg transition">View My Orders</a>
       <a href="/products" class="border border-gray-200 hover:bg-gray-50 text-navy-700 font-medium px-6 py-3 rounded-lg transition">Continue Shopping</a>
     </div>
   </div>`
-  return c.html(layout(content, { title: 'Order Confirmed' }))
+  return c.html(layout(content, { title: 'Order Confirmed', pageScript: '/static/js/order-success.js' }))
 })
 
 pages.get('/wishlist', async (c) => {

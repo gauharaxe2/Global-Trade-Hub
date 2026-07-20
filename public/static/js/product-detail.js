@@ -77,7 +77,50 @@
     }
   });
 
-  document.getElementById('contact-supplier-btn')?.addEventListener('click', () => {
-    GTH.toast('Messaging feature coming soon! Please use RFQ to request quotes.', 'info');
+  document.getElementById('contact-supplier-btn')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    GTH.openContactModal({
+      supplierId: parseInt(btn.dataset.supplierId),
+      supplierName: btn.dataset.supplierName,
+      productId: parseInt(btn.dataset.productId2),
+      productTitle: btn.dataset.productTitle
+    });
   });
+
+  // Show "Add to Sourcing List" for buyer/dropshipper roles only, once user info is loaded
+  const sourcingBtn = document.getElementById('add-to-sourcing-btn');
+  if (sourcingBtn) {
+    const revealIfEligible = () => {
+      if (GTH.user && ['buyer', 'dropshipper'].includes(GTH.user.role)) {
+        sourcingBtn.classList.remove('hidden');
+      }
+    };
+    if (GTH.user !== null && GTH.user !== undefined) revealIfEligible();
+    else document.addEventListener('DOMContentLoaded', () => setTimeout(revealIfEligible, 300));
+    setTimeout(revealIfEligible, 500);
+
+    sourcingBtn.addEventListener('click', async () => {
+      const productId = parseInt(sourcingBtn.dataset.productId);
+      sourcingBtn.disabled = true;
+      const original = sourcingBtn.innerHTML;
+      sourcingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+      try {
+        await axios.post('/api/sourcing', { product_id: productId });
+        sourcingBtn.innerHTML = '<i class="fas fa-check"></i> In Sourcing List';
+        sourcingBtn.classList.add('text-emerald-600', 'border-emerald-200');
+        GTH.toast('Added to your sourcing list!');
+      } catch (err) {
+        if (err.response && err.response.status === 401) {
+          window.location.href = '/login?redirect=' + encodeURIComponent(window.location.pathname);
+        } else if (err.response && err.response.status === 409) {
+          sourcingBtn.innerHTML = '<i class="fas fa-check"></i> In Sourcing List';
+          sourcingBtn.classList.add('text-emerald-600', 'border-emerald-200');
+        } else {
+          GTH.toast('Failed to add to sourcing list', 'error');
+          sourcingBtn.disabled = false;
+          sourcingBtn.innerHTML = original;
+        }
+      }
+    });
+  }
 })();
