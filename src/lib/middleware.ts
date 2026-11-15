@@ -26,8 +26,8 @@ function getCookie(c: Context, name: string): string | undefined {
 // Attaches c.var.user if a valid session cookie exists (does not block if absent)
 export async function attachUser(c: Context, next: Next) {
   const token = getCookie(c, 'session_token')
-  if (token) {
-    const DB = c.env.DB as D1Database
+  const DB = c.env?.DB as D1Database | undefined
+  if (token && DB) {
     const session = await DB.prepare(
       `SELECT s.user_id, u.id, u.email, u.full_name, u.role, u.company_name, u.country
        FROM sessions s JOIN users u ON u.id = s.user_id

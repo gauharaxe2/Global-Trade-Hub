@@ -35,7 +35,12 @@ type Variables = { user?: AppUser }
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>()
 
-app.use('/static/*', serveStatic({ root: './public' }))
+app.use('/static/*', async (c, next) => {
+  if ((c.env as Record<string, unknown> | undefined)?.__STATIC_CONTENT) {
+    return serveStatic({ root: './public' })(c, next)
+  }
+  await next()
+})
 app.use('*', async (c, next) => {
   if (!c.req.path.startsWith('/static/') && c.env?.DB) {
     await ensureDbInitialized(c.env.DB)

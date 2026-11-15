@@ -17,9 +17,11 @@
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@types/sql.js": "^1.4.11",
     "eslint": "^10.15.0",
     "firebase": "^13.3.0",
-    "hono": "^4.12.27"
+    "hono": "^4.12.27",
+    "sql.js": "^1.16.0"
   },
   "devDependencies": {
     "@hono/vite-build": "^1.2.0",

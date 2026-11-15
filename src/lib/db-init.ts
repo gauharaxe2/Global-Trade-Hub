@@ -503,13 +503,14 @@ const SEED_STATEMENTS: string[] = [
   (3, 2, 26, NULL, 'saved', NULL)`
 ]
 
-let dbInitialized = false
-let dbInitPromise: Promise<void> | null = null
+const initializedDbs = new WeakSet<D1Database>()
+const dbInitPromises = new WeakMap<D1Database, Promise<void>>()
 
 export async function ensureDbInitialized(DB: D1Database): Promise<void> {
-  if (dbInitialized) return
-  if (!dbInitPromise) {
-    dbInitPromise = (async () => {
+  if (initializedDbs.has(DB)) return
+  let promise = dbInitPromises.get(DB)
+  if (!promise) {
+    promise = (async () => {
       try {
         const existing = await DB.prepare(
           `SELECT name FROM sqlite_master WHERE type='table' AND name='categories'`
@@ -538,12 +539,13 @@ export async function ensureDbInitialized(DB: D1Database): Promise<void> {
             await DB.batch(SEED_STATEMENTS.map((sql) => DB.prepare(sql)))
           }
         }
-        dbInitialized = true
+        initializedDbs.add(DB)
       } catch (err) {
-        dbInitPromise = null
+        dbInitPromises.delete(DB)
         throw err
       }
     })()
+    dbInitPromises.set(DB, promise)
   }
-  return dbInitPromise
+  return promise
 }
