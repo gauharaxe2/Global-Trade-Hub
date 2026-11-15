@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { serveStatic } from 'hono/cloudflare-workers'
 import { attachUser } from './lib/middleware'
 import type { AppUser } from './lib/middleware'
+import { ensureDbInitialized } from './lib/db-init'
 
 import apiAuth from './routes/api-auth'
 import apiProducts from './routes/api-products'
@@ -35,6 +36,12 @@ type Variables = { user?: AppUser }
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>()
 
 app.use('/static/*', serveStatic({ root: './public' }))
+app.use('*', async (c, next) => {
+  if (!c.req.path.startsWith('/static/') && c.env?.DB) {
+    await ensureDbInitialized(c.env.DB)
+  }
+  await next()
+})
 app.use('*', attachUser)
 
 // ---- API routes ----
