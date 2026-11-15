@@ -68,6 +68,9 @@ api.post('/login', async (c) => {
   if (!body) return c.json({ error: 'Invalid request body' }, 400)
   const { email, password } = body
   if (!email || !password) return c.json({ error: 'Missing email or password' }, 400)
+  if (String(email).toLowerCase().endsWith('@demo.com')) {
+    return c.json({ error: 'Demo sign-in is disabled. Please sign in with your account or Google.' }, 403)
+  }
 
   const user = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email.toLowerCase()).first()
   if (!user) return c.json({ error: 'Invalid email or password' }, 401)

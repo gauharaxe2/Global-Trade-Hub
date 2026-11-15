@@ -34,10 +34,6 @@ pages.get('/login', async (c) => {
       <button type="button" id="google-login-btn" data-redirect="${redirect}" class="w-full border border-gray-200 hover:bg-gray-50 text-navy-800 font-medium py-2.5 rounded-lg transition flex items-center justify-center gap-2 text-sm">
         <i class="fab fa-google text-brand-500"></i> Continue with Google
       </button>
-      <div class="mt-4 p-3 bg-navy-50 rounded-lg text-xs text-navy-600">
-        <strong>Demo accounts</strong> (password: <code>demo1234</code>):<br/>
-        buyer@demo.com · manufacturer@demo.com · wholesaler@demo.com · dropshipper@demo.com
-      </div>
       <p class="text-center text-sm text-gray-500 mt-6">Don't have an account? <a href="/register" class="text-brand-500 font-medium hover:underline">Join Free</a></p>
     </div>
   </div>`
