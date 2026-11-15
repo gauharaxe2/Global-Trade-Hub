@@ -28,6 +28,12 @@ pages.get('/login', async (c) => {
         <div id="login-error" class="hidden text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2"></div>
         <button type="submit" class="w-full bg-brand-500 hover:bg-brand-600 text-white font-semibold py-3 rounded-lg transition">Sign In</button>
       </form>
+      <div class="my-4 flex items-center gap-3 text-xs text-gray-400">
+        <div class="flex-1 h-px bg-gray-200"></div><span>OR</span><div class="flex-1 h-px bg-gray-200"></div>
+      </div>
+      <button type="button" id="google-login-btn" data-redirect="${redirect}" class="w-full border border-gray-200 hover:bg-gray-50 text-navy-800 font-medium py-2.5 rounded-lg transition flex items-center justify-center gap-2 text-sm">
+        <i class="fab fa-google text-brand-500"></i> Continue with Google
+      </button>
       <div class="mt-4 p-3 bg-navy-50 rounded-lg text-xs text-navy-600">
         <strong>Demo accounts</strong> (password: <code>demo1234</code>):<br/>
         buyer@demo.com · manufacturer@demo.com · wholesaler@demo.com · dropshipper@demo.com
@@ -95,6 +101,12 @@ pages.get('/register', async (c) => {
         </label>
         <button type="submit" class="w-full bg-brand-500 hover:bg-brand-600 text-white font-semibold py-3 rounded-lg transition">Create Account</button>
       </form>
+      <div class="my-4 flex items-center gap-3 text-xs text-gray-400">
+        <div class="flex-1 h-px bg-gray-200"></div><span>OR</span><div class="flex-1 h-px bg-gray-200"></div>
+      </div>
+      <button type="button" id="google-register-btn" class="w-full border border-gray-200 hover:bg-gray-50 text-navy-800 font-medium py-2.5 rounded-lg transition flex items-center justify-center gap-2 text-sm">
+        <i class="fab fa-google text-brand-500"></i> Continue with Google
+      </button>
       <p class="text-center text-sm text-gray-500 mt-6">Already have an account? <a href="/login" class="text-brand-500 font-medium hover:underline">Sign In</a></p>
     </div>
   </div>`

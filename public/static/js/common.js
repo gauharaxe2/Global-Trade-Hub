@@ -59,6 +59,9 @@ const GTH = {
       btn?.addEventListener('click', (e) => { e.stopPropagation(); menu.classList.toggle('hidden'); });
       document.addEventListener('click', () => menu?.classList.add('hidden'));
       document.getElementById('logout-btn')?.addEventListener('click', async () => {
+        try {
+          if (window.GTHFirebase?.signOutFirebase) await window.GTHFirebase.signOutFirebase();
+        } catch (e) {}
         await axios.post('/api/auth/logout');
         window.location.href = '/';
       });

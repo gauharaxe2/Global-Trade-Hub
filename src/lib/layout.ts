@@ -53,6 +53,7 @@ export function layout(content: string, opts: LayoutOptions = {}): string {
   <div id="app-root">${content}</div>
   ${footer()}
   <div id="toast-container" class="fixed top-20 right-4 z-[100] flex flex-col gap-2"></div>
+  <script type="module" src="/static/js/firebase-app.js"></script>
   <script src="/static/js/common.js"></script>
   ${opts.pageScript ? `<script src="${opts.pageScript}"></script>` : ''}
 </body>

@@ -39,3 +39,23 @@ document.getElementById('register-form')?.addEventListener('submit', async (e) =
     btn.innerHTML = original;
   }
 });
+
+document.getElementById('google-register-btn')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const role = document.getElementById('role-input')?.value || 'buyer';
+  const errBox = document.getElementById('register-error');
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Signing in...';
+  errBox.classList.add('hidden');
+  try {
+    const { idToken } = await window.GTHFirebase.signInWithGoogle(role);
+    await axios.post('/api/auth/firebase', { idToken, role });
+    window.location.href = '/dashboard';
+  } catch (err) {
+    errBox.textContent = err.response?.data?.error || err.message || 'Google sign-in failed';
+    errBox.classList.remove('hidden');
+    btn.disabled = false;
+    btn.innerHTML = original;
+  }
+});
