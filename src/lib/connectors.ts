@@ -86,7 +86,7 @@ async function shopifyTestConnection(creds: StoreCreds): Promise<ConnectorResult
     const res = await fetch(`https://${domain}/admin/api/2024-01/shop.json`, {
       headers: { 'X-Shopify-Access-Token': creds.access_token }
     })
-    const data = await res.json<any>().catch(() => null)
+    const data = (await res.json().catch(() => null)) as any
     if (!res.ok) {
       return { success: false, message: data?.errors ? String(data.errors) : `Shopify returned HTTP ${res.status}. Check your domain and access token.` }
     }
@@ -117,7 +117,7 @@ async function shopifyPushProduct(creds: StoreCreds, product: ProductPushInput):
         }
       })
     })
-    const data = await res.json<any>().catch(() => null)
+    const data = (await res.json().catch(() => null)) as any
     if (!res.ok) {
       return { success: false, message: data?.errors ? JSON.stringify(data.errors) : `Shopify returned HTTP ${res.status}.` }
     }
@@ -148,7 +148,7 @@ async function woocommerceTestConnection(creds: StoreCreds): Promise<ConnectorRe
     const res = await fetch(`${base}/wp-json/wc/v3/system_status`, {
       headers: { Authorization: `Basic ${auth}` }
     })
-    const data = await res.json<any>().catch(() => null)
+    const data = (await res.json().catch(() => null)) as any
     if (!res.ok) {
       return { success: false, message: data?.message || `WooCommerce returned HTTP ${res.status}. Check your store URL and API keys.` }
     }
@@ -177,7 +177,7 @@ async function woocommercePushProduct(creds: StoreCreds, product: ProductPushInp
         images: product.main_image ? [{ src: product.main_image }] : []
       })
     })
-    const data = await res.json<any>().catch(() => null)
+    const data = (await res.json().catch(() => null)) as any
     if (!res.ok) {
       return { success: false, message: data?.message || `WooCommerce returned HTTP ${res.status}.` }
     }

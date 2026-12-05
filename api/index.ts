@@ -1,4 +1,7 @@
-import app from '../src/index'
+// The deployed function must import the esbuild bundle, not `../src/index`.
+// Vercel transpiles this file without bundling the TS/TSX graph, and Node ESM
+// does not resolve that extensionless specifier (ERR_MODULE_NOT_FOUND).
+import app from '../build/server.js'
 
 async function handleRequest(req: Request): Promise<Response> {
   const envProc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
