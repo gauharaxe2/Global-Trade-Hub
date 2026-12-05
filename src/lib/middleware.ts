@@ -64,7 +64,7 @@ export function clearAuthCookies(c: Context) {
 
 // Attaches c.var.user & c.var.idToken if a valid Firebase ID token cookie/header exists
 export async function attachUser(c: Context, next: Next) {
-  if (c.req.path.startsWith('/static/')) {
+  if (c.req.path.startsWith('/static/') || c.req.path.startsWith('/assets/')) {
     await next()
     return
   }

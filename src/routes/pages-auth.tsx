@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { layout } from '../lib/layout'
+import { layout, SITE_LOGO_URL } from '../lib/layout'
 
 const pages = new Hono()
 
@@ -9,8 +9,8 @@ pages.get('/login', async (c) => {
   <div class="max-w-md mx-auto px-4 py-16">
     <div class="bg-white rounded-2xl border border-gray-100 shadow-card p-8">
       <div class="text-center mb-6">
-        <div class="w-14 h-14 rounded-xl bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center mx-auto mb-3">
-          <i class="fas fa-globe-americas text-white text-2xl"></i>
+        <div class="w-36 h-36 mx-auto mb-3 overflow-hidden flex items-center justify-center">
+          <img src="${SITE_LOGO_URL}" alt="Axe's Era Trade HUB" class="w-full h-full object-contain scale-[1.35]" />
         </div>
         <h1 class="font-display font-700 text-2xl text-navy-900">Welcome Back</h1>
         <p class="text-sm text-gray-500 mt-1">Sign in to your Axe's Era Trade HUB account</p>
@@ -46,8 +46,8 @@ pages.get('/register', async (c) => {
   <div class="max-w-xl mx-auto px-4 py-16">
     <div class="bg-white rounded-2xl border border-gray-100 shadow-card p-8">
       <div class="text-center mb-6">
-        <div class="w-14 h-14 rounded-xl bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center mx-auto mb-3">
-          <i class="fas fa-globe-americas text-white text-2xl"></i>
+        <div class="w-36 h-36 mx-auto mb-3 overflow-hidden flex items-center justify-center">
+          <img src="${SITE_LOGO_URL}" alt="Axe's Era Trade HUB" class="w-full h-full object-contain scale-[1.35]" />
         </div>
         <h1 class="font-display font-700 text-2xl text-navy-900">Create Your Account</h1>
         <p class="text-sm text-gray-500 mt-1">Join 40,000+ businesses trading globally</p>

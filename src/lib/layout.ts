@@ -1,4 +1,5 @@
 // Shared HTML layout shell for all pages (server-rendered strings)
+export const SITE_LOGO_URL = '/assets/aistudio/012868a5-b401-4338-9c4b-b1d345f4eefb_removalai_preview_df69253f.png'
 
 export interface LayoutOptions {
   title?: string
@@ -24,7 +25,9 @@ export function layout(content: string, opts: LayoutOptions = {}): string {
   <meta name="description" content="${description}">
   <meta property="og:title" content="${title}">
   <meta property="og:description" content="${description}">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌐</text></svg>">
+  <meta property="og:image" content="${SITE_LOGO_URL}">
+  <link rel="icon" type="image/png" href="${SITE_LOGO_URL}">
+  <link rel="apple-touch-icon" href="${SITE_LOGO_URL}">
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
@@ -87,10 +90,10 @@ function navbar(active?: string): string {
   return `
   <header class="bg-white sticky top-0 z-50 shadow-sm border-b border-gray-100">
     <div class="max-w-7xl mx-auto px-4">
-      <div class="flex items-center gap-4 h-16">
-        <a href="/" class="flex items-center gap-2 shrink-0">
-          <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center shadow">
-            <i class="fas fa-globe-americas text-white text-lg"></i>
+      <div class="flex items-center gap-4 h-[76px]">
+        <a href="/" class="flex items-center gap-2.5 shrink-0">
+          <div class="w-16 h-16 overflow-hidden shrink-0 flex items-center justify-center">
+            <img src="${SITE_LOGO_URL}" alt="Axe's Era Trade HUB" class="w-full h-full object-contain scale-[1.45]" />
           </div>
           <span class="font-display font-800 text-lg xl:text-xl text-navy-900 tracking-tight whitespace-nowrap">Axe's Era Trade <span class="text-brand-500">HUB</span></span>
         </a>
@@ -145,11 +148,11 @@ function footer(): string {
   <footer class="bg-navy-900 text-navy-200 mt-16">
     <div class="max-w-7xl mx-auto px-4 py-12 grid grid-cols-2 md:grid-cols-5 gap-8">
       <div class="col-span-2">
-        <div class="flex items-center gap-2 mb-4">
-          <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center">
-            <i class="fas fa-globe-americas text-white text-lg"></i>
+        <div class="flex items-center gap-3 mb-4">
+          <div class="w-20 h-20 overflow-hidden shrink-0 flex items-center justify-center">
+            <img src="${SITE_LOGO_URL}" alt="Axe's Era Trade HUB" class="w-full h-full object-contain scale-[1.42]" />
           </div>
-          <span class="font-display font-800 text-xl text-white">Axe's Era Trade <span class="text-brand-400">HUB</span></span>
+          <span class="font-display font-800 text-2xl text-white">Axe's Era Trade <span class="text-brand-400">HUB</span></span>
         </div>
         <p class="text-sm text-navy-300 max-w-xs mb-4">The world's B2B marketplace connecting manufacturers, wholesalers and dropshippers across 190+ countries.</p>
         <div class="flex gap-3">
@@ -188,8 +191,15 @@ function footer(): string {
       </div>
     </div>
     <div class="border-t border-navy-800">
-      <div class="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row justify-between items-center gap-2 text-xs text-navy-400">
+      <div class="max-w-7xl mx-auto px-4 py-4 flex flex-col md:flex-row justify-between items-center gap-3 text-xs text-navy-400">
         <span>© 2026 Axe's Era Trade HUB. All rights reserved.</span>
+        <div class="flex items-center gap-2">
+          <span class="text-navy-400">Powered by:</span>
+          <a href="https://www.gauharaxe.org" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-navy-800 hover:bg-brand-500 text-white font-semibold border border-navy-700 hover:border-brand-500 transition">
+            Axe's Era Enterprises
+            <i class="fas fa-arrow-up-right-from-square text-[10px]"></i>
+          </a>
+        </div>
         <div class="flex items-center gap-3">
           <i class="fab fa-cc-visa text-lg"></i>
           <i class="fab fa-cc-mastercard text-lg"></i>
