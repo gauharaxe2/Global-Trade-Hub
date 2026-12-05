@@ -80,7 +80,12 @@ function mapFsSupplier(docId: string, d: Record<string, any>): SeedSupplier {
     user_id: String(d.ownerUid || seed?.user_id || ''),
     company_name: String(d.companyName || seed?.company_name || ''),
     slug: String(d.slug || seed?.slug || docId),
-    business_type: d.businessType === 'wholesaler' ? 'wholesaler' : 'manufacturer',
+    business_type:
+      d.businessType === 'wholesaler'
+        ? 'wholesaler'
+        : d.businessType === 'dropshipper'
+          ? 'dropshipper'
+          : 'manufacturer',
     country: String(d.country || seed?.country || 'Global'),
     city: String(d.city ?? seed?.city ?? ''),
     year_established: Number(d.yearEstablished ?? seed?.year_established ?? new Date().getFullYear()),
@@ -120,9 +125,10 @@ function mapFsProduct(docId: string, d: Record<string, any>): SeedProduct {
     price_min: Number(d.priceMin ?? seed?.price_min ?? 0),
     price_max: Number(d.priceMax ?? seed?.price_max ?? d.priceMin ?? 0),
     currency: String(d.currency ?? seed?.currency ?? 'USD'),
-    supply_ability: seed?.supply_ability ?? '',
-    origin_country: seed?.origin_country ?? '',
-    model_number: seed?.model_number ?? '',
+    supply_ability: String(d.supplyAbility ?? seed?.supply_ability ?? ''),
+    origin_country: String(d.originCountry ?? seed?.origin_country ?? ''),
+    model_number: String(d.modelNumber ?? seed?.model_number ?? ''),
+    tags: String(d.tags ?? seed?.tags ?? ''),
     dropship_available: d.dropshipAvailable === false ? 0 : d.dropshipAvailable === true ? 1 : (seed?.dropship_available ?? 1),
     status: (d.status as 'active' | 'draft' | 'archived') || 'active',
     views: seed?.views ?? 0,
@@ -211,6 +217,52 @@ export async function getSupplierByOwnerUid(ownerUid: string, idToken?: string):
   })
   if (!docs.length) return null
   return mapFsSupplier(docs[0]._id, docs[0].data)
+}
+
+export async function ensureSupplierForUser(
+  user: { uid: string; full_name?: string; company_name?: string | null; role: string; country?: string | null },
+  idToken: string
+): Promise<SeedSupplier> {
+  const existing = await getSupplierByOwnerUid(user.uid, idToken)
+  if (existing) return existing
+
+  const supplierId = generateNumericId()
+  const rawName = (user.company_name || user.full_name || `Merchant ${user.uid.slice(0, 6)}`).trim()
+  const companyName = clamp(rawName, 160) || 'Global Merchant'
+  const baseSlug =
+    companyName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 80) || 'store'
+  const slug = sanitizeDocId(`${baseSlug}-${supplierId.slice(-5)}`)
+  const businessType =
+    user.role === 'manufacturer'
+      ? 'manufacturer'
+      : user.role === 'dropshipper'
+        ? 'dropshipper'
+        : 'wholesaler'
+
+  const docData: Record<string, unknown> = {
+    id: supplierId,
+    ownerUid: user.uid,
+    companyName,
+    slug,
+    businessType,
+    country: clamp(user.country || 'Global', 80) || 'Global',
+    verifiedBadge: false,
+    goldSupplier: false,
+    rating: 5.0,
+    minOrderValue: 0,
+  }
+
+  await fsCreateDoc(`suppliers/${supplierId}`, docData, ['createdAt', 'updatedAt'], idToken)
+  invalidateCatalogCache()
+  return mapFsSupplier(supplierId, {
+    ...docData,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  })
 }
 
 export async function getSupplierById(supplierId: string | number): Promise<SeedSupplier | null> {

@@ -16,7 +16,7 @@ export interface SeedSupplier {
   user_id: string
   company_name: string
   slug: string
-  business_type: 'manufacturer' | 'wholesaler'
+  business_type: 'manufacturer' | 'wholesaler' | 'dropshipper'
   country: string
   city: string
   year_established: number
@@ -55,6 +55,7 @@ export interface SeedProduct {
   supply_ability: string
   origin_country: string
   model_number: string
+  tags?: string
   dropship_available: number
   status: 'active' | 'draft' | 'archived'
   views: number

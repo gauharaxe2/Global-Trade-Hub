@@ -121,16 +121,13 @@ api.get('/stats', async (c) => {
   })
 })
 
-// GET /api/dashboard/products - seller's own products (for management)
+// GET /api/dashboard/products - seller & dropshipper's own products (for management)
 api.get('/products', async (c) => {
   const user = c.get('user')
   const idToken = c.get('idToken')
-  if (!user || !idToken || !['manufacturer', 'wholesaler'].includes(user.role)) {
-    return c.json({ error: 'Seller account required' }, 403)
+  if (!user || !idToken || !['manufacturer', 'wholesaler', 'dropshipper'].includes(user.role)) {
+    return c.json({ error: 'Seller or dropshipper account required' }, 403)
   }
-
-  const supplier = await getSupplierByOwnerUid(user.uid, idToken)
-  if (!supplier) return c.json({ error: 'Supplier not found' }, 404)
 
   const products = await listProductsByOwner(user.uid, idToken)
   return c.json({
@@ -138,10 +135,19 @@ api.get('/products', async (c) => {
       id: p.id,
       title: p.title,
       slug: p.slug,
+      description: p.description,
+      category_id: p.category_id,
       main_image: p.main_image,
+      min_order_qty: p.min_order_qty,
+      unit: p.unit,
       price_min: p.price_min,
       price_max: p.price_max,
       currency: p.currency,
+      model_number: p.model_number,
+      origin_country: p.origin_country,
+      supply_ability: p.supply_ability,
+      tags: p.tags || '',
+      dropship_available: p.dropship_available,
       status: p.status,
       views: p.views,
       total_orders: p.total_orders,

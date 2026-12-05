@@ -62,7 +62,7 @@
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "companyName": { "type": "string", "minLength": 1, "maxLength": 160 },
         "slug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "businessType": { "type": "string", "enum": ["manufacturer", "wholesaler"] },
+        "businessType": { "type": "string", "enum": ["manufacturer", "wholesaler", "dropshipper"] },
         "country": { "type": "string", "minLength": 1, "maxLength": 80 },
         "city": { "type": "string", "maxLength": 80 },
         "yearEstablished": { "type": "number" },
@@ -97,6 +97,10 @@
         "priceMax": { "type": "number" },
         "currency": { "type": "string", "maxLength": 10 },
         "dropshipAvailable": { "type": "boolean" },
+        "modelNumber": { "type": "string", "maxLength": 80 },
+        "originCountry": { "type": "string", "maxLength": 80 },
+        "supplyAbility": { "type": "string", "maxLength": 120 },
+        "tags": { "type": "string", "maxLength": 400 },
         "status": { "type": "string", "enum": ["active", "draft", "archived"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -214,7 +218,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "platform": { "type": "string", "enum": ["shopify", "woocommerce", "amazon", "ebay", "etsy", "bigcommerce"] },
+        "platform": { "type": "string", "enum": ["shopify", "woocommerce", "amazon", "ebay", "etsy", "bigcommerce", "cjdropshipping"] },
         "storeName": { "type": "string", "minLength": 1, "maxLength": 160 },
         "storeUrl": { "type": "string", "maxLength": 300 },
         "status": { "type": "string", "enum": ["connected", "error", "disconnected"] },

@@ -93,7 +93,7 @@ service cloud.firestore {
         && isValidId(data.ownerUid)
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 160
         && isValidId(data.slug)
-        && data.businessType in ['manufacturer', 'wholesaler']
+        && data.businessType in ['manufacturer', 'wholesaler', 'dropshipper']
         && data.country is string && data.country.size() >= 1 && data.country.size() <= 80
         && isOptionalString(data, 'city', 80)
         && isOptionalNumber(data, 'yearEstablished')
@@ -110,7 +110,7 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.keys().hasAll(['id', 'supplierId', 'ownerUid', 'title', 'slug', 'priceMin', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'supplierId', 'ownerUid', 'categoryId', 'title', 'slug', 'description', 'mainImage', 'minOrderQty', 'unit', 'priceMin', 'priceMax', 'currency', 'dropshipAvailable', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'supplierId', 'ownerUid', 'categoryId', 'title', 'slug', 'description', 'mainImage', 'minOrderQty', 'unit', 'priceMin', 'priceMax', 'currency', 'dropshipAvailable', 'modelNumber', 'originCountry', 'supplyAbility', 'tags', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.supplierId)
         && isValidId(data.ownerUid)
@@ -125,6 +125,10 @@ service cloud.firestore {
         && isOptionalNumber(data, 'priceMax')
         && isOptionalString(data, 'currency', 10)
         && (!('dropshipAvailable' in data) || data.dropshipAvailable is bool)
+        && isOptionalString(data, 'modelNumber', 80)
+        && isOptionalString(data, 'originCountry', 80)
+        && isOptionalString(data, 'supplyAbility', 120)
+        && isOptionalString(data, 'tags', 400)
         && data.status in ['active', 'draft', 'archived']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -218,7 +222,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'platform', 'storeName', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'platform', 'storeName', 'storeUrl', 'status', 'lastSyncResult', 'productsSyncedCount', 'createdAt', 'updatedAt'])
         && isValidId(data.userId)
-        && data.platform in ['shopify', 'woocommerce', 'amazon', 'ebay', 'etsy', 'bigcommerce']
+        && data.platform in ['shopify', 'woocommerce', 'amazon', 'ebay', 'etsy', 'bigcommerce', 'cjdropshipping']
         && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
         && isOptionalString(data, 'storeUrl', 300)
         && data.status in ['connected', 'error', 'disconnected']
@@ -429,7 +433,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (isOwner(existing().ownerUid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'title', 'description', 'mainImage', 'minOrderQty', 'unit', 'priceMin', 'priceMax', 'currency', 'dropshipAvailable', 'status', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'title', 'description', 'mainImage', 'minOrderQty', 'unit', 'priceMin', 'priceMax', 'currency', 'dropshipAvailable', 'modelNumber', 'originCountry', 'supplyAbility', 'tags', 'status', 'updatedAt']))
         );
       allow delete: if isVerifiedUser() && isValidId(productId) && (isOwner(existing().ownerUid) || isAdmin());
 
