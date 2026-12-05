@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
+import type { AppBindings, AppVariables } from '../lib/middleware'
 
-const pages = new Hono()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 // /sourcing - product sourcing hub for dropshippers/buyers:
 // 1) browse/search catalog with an "Add to Sourcing List" action

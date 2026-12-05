@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
+import type { AppBindings, AppVariables } from '../lib/middleware'
 
-const pages = new Hono()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/messages', async (c) => {
   const user = c.get('user')

@@ -64,7 +64,7 @@ export async function createStripeCheckoutSession(
     body: toFormBody(payload)
   })
 
-  const data = await res.json<any>()
+  const data = (await res.json()) as any
   if (!res.ok) {
     throw new Error(data?.error?.message || 'Failed to create Stripe checkout session')
   }
@@ -75,7 +75,7 @@ export async function retrieveStripeSession(secretKey: string, sessionId: string
   const res = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
     headers: { Authorization: `Bearer ${secretKey}` }
   })
-  const data = await res.json<any>()
+  const data = (await res.json()) as any
   if (!res.ok) throw new Error(data?.error?.message || 'Failed to retrieve Stripe session')
   return data
 }

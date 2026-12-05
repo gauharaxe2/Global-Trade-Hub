@@ -1,5 +1,7 @@
 # prod
 dist/
+build/*.js
+build/*.map
 
 # dev
 .yarn/
