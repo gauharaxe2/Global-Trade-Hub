@@ -10,10 +10,10 @@ export interface LayoutOptions {
 }
 
 export function layout(content: string, opts: LayoutOptions = {}): string {
-  const title = opts.title ? `${opts.title} | GlobalTrade Hub` : 'GlobalTrade Hub — Global B2B Marketplace'
+  const title = opts.title ? `${opts.title} | Axe's Era Trade HUB` : "Axe's Era Trade HUB — Global B2B Marketplace"
   const description =
     opts.description ||
-    'GlobalTrade Hub connects manufacturers, wholesalers and dropshippers worldwide. Source products in bulk, request quotes, and grow your business globally.'
+    "Axe's Era Trade HUB connects manufacturers, wholesalers and dropshippers worldwide. Source products in bulk, request quotes, and grow your business globally."
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -22,6 +22,8 @@ export function layout(content: string, opts: LayoutOptions = {}): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${title}</title>
   <meta name="description" content="${description}">
+  <meta property="og:title" content="${title}">
+  <meta property="og:description" content="${description}">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌐</text></svg>">
 
   <script src="https://cdn.tailwindcss.com"></script>
@@ -90,7 +92,7 @@ function navbar(active?: string): string {
           <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center shadow">
             <i class="fas fa-globe-americas text-white text-lg"></i>
           </div>
-          <span class="font-display font-800 text-xl text-navy-900 tracking-tight">GlobalTrade<span class="text-brand-500">Hub</span></span>
+          <span class="font-display font-800 text-lg xl:text-xl text-navy-900 tracking-tight whitespace-nowrap">Axe's Era Trade <span class="text-brand-500">HUB</span></span>
         </a>
 
         <div class="hidden lg:flex items-center relative">
@@ -147,7 +149,7 @@ function footer(): string {
           <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center">
             <i class="fas fa-globe-americas text-white text-lg"></i>
           </div>
-          <span class="font-display font-800 text-xl text-white">GlobalTrade<span class="text-brand-400">Hub</span></span>
+          <span class="font-display font-800 text-xl text-white">Axe's Era Trade <span class="text-brand-400">HUB</span></span>
         </div>
         <p class="text-sm text-navy-300 max-w-xs mb-4">The world's B2B marketplace connecting manufacturers, wholesalers and dropshippers across 190+ countries.</p>
         <div class="flex gap-3">
@@ -187,7 +189,7 @@ function footer(): string {
     </div>
     <div class="border-t border-navy-800">
       <div class="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row justify-between items-center gap-2 text-xs text-navy-400">
-        <span>© 2026 GlobalTrade Hub. All rights reserved.</span>
+        <span>© 2026 Axe's Era Trade HUB. All rights reserved.</span>
         <div class="flex items-center gap-3">
           <i class="fab fa-cc-visa text-lg"></i>
           <i class="fab fa-cc-mastercard text-lg"></i>

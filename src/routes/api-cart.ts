@@ -1,87 +1,133 @@
 import { Hono } from 'hono'
+import {
+  fsCreateDoc,
+  fsDeleteDoc,
+  fsGetDoc,
+  fsRunQuery,
+  fsUpdateDoc,
+  getProductById,
+  listActiveProducts,
+  listSuppliers,
+  normalizeId,
+  sanitizeDocId,
+} from '../lib/firestore-data'
+import type { AppBindings, AppVariables } from '../lib/middleware'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 api.get('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ items: [], subtotal: 0 })
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ items: [], subtotal: 0 })
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT ci.id as cart_id, ci.quantity, p.id as product_id, p.title, p.slug, p.main_image,
-            p.price_min, p.price_max, p.currency, p.min_order_qty, p.unit,
-            s.id as supplier_id, s.company_name as supplier_name
-     FROM cart_items ci
-     JOIN products p ON p.id = ci.product_id
-     JOIN suppliers s ON s.id = p.supplier_id
-     WHERE ci.user_id = ?
-     ORDER BY ci.created_at DESC`
-  )
-    .bind(user.id)
-    .all()
+  const [cartDocs, products, suppliers] = await Promise.all([
+    fsRunQuery({ parentPath: `users/${user.uid}`, collectionId: 'cartItems', limit: 100, idToken }).catch(() => []),
+    listActiveProducts(),
+    listSuppliers(),
+  ])
 
-  let subtotal = 0
-  for (const item of results as any[]) {
-    subtotal += item.price_min * item.quantity
-  }
+  const prodMap = new Map(products.map((p) => [String(p.id), p]))
+  const supMap = new Map(suppliers.map((s) => [String(s.id), s]))
 
-  return c.json({ items: results, subtotal })
+  const items = cartDocs
+    .sort((a, b) => String(b.data.createdAt || '').localeCompare(String(a.data.createdAt || '')))
+    .map((d) => {
+      const p = prodMap.get(String(d.data.productId))
+      if (!p) return null
+      const s = supMap.get(String(p.supplier_id))
+      return {
+        cart_id: normalizeId(d._id),
+        quantity: Number(d.data.quantity || 1),
+        product_id: p.id,
+        title: p.title,
+        slug: p.slug,
+        main_image: p.main_image,
+        price_min: p.price_min,
+        price_max: p.price_max,
+        currency: p.currency,
+        min_order_qty: p.min_order_qty,
+        unit: p.unit,
+        supplier_id: p.supplier_id,
+        supplier_name: s?.company_name || 'Global Supplier',
+      }
+    })
+    .filter(Boolean) as any[]
+
+  const subtotal = items.reduce((sum, item) => sum + item.price_min * item.quantity, 0)
+  return c.json({ items, subtotal })
 })
 
 api.post('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
   const body = await c.req.json().catch(() => null)
   if (!body || !body.product_id) return c.json({ error: 'product_id required' }, 400)
 
-  const product = await c.env.DB.prepare('SELECT id, min_order_qty FROM products WHERE id = ?').bind(body.product_id).first()
+  const productId = sanitizeDocId(body.product_id)
+  const product = await getProductById(productId, idToken)
   if (!product) return c.json({ error: 'Product not found' }, 404)
 
-  const qty = Math.max(body.quantity || product.min_order_qty, product.min_order_qty as number)
+  const qty = Math.max(Math.floor(Number(body.quantity || product.min_order_qty)), product.min_order_qty, 1)
+  const itemPath = `users/${user.uid}/cartItems/${productId}`
 
-  const existing = await c.env.DB.prepare('SELECT id, quantity FROM cart_items WHERE user_id = ? AND product_id = ?')
-    .bind(user.id, body.product_id)
-    .first()
+  try {
+    const existing = await fsGetDoc(itemPath, idToken).catch(() => null)
+    if (existing) {
+      await fsUpdateDoc(itemPath, { quantity: qty }, [], idToken)
+    } else {
+      await fsCreateDoc(
+        itemPath,
+        { userId: user.uid, productId, quantity: qty },
+        ['createdAt'],
+        idToken
+      )
+    }
 
-  if (existing) {
-    await c.env.DB.prepare('UPDATE cart_items SET quantity = ? WHERE id = ?').bind(qty, existing.id).run()
-  } else {
-    await c.env.DB.prepare('INSERT INTO cart_items (user_id, product_id, quantity) VALUES (?, ?, ?)')
-      .bind(user.id, body.product_id, qty)
-      .run()
+    const all = await fsRunQuery({ parentPath: `users/${user.uid}`, collectionId: 'cartItems', limit: 100, idToken }).catch(() => [])
+    return c.json({ success: true, cart_count: all.length })
+  } catch (err: any) {
+    return c.json({
+      error: err?.message?.includes('PERMISSION_DENIED')
+        ? 'Catalog product is not yet synced to Firestore. Sign in as admin to sync the initial catalog.'
+        : err?.message || 'Failed to update cart',
+    }, 400)
   }
-
-  const countRes = await c.env.DB.prepare('SELECT COUNT(*) as cnt FROM cart_items WHERE user_id = ?').bind(user.id).first()
-  return c.json({ success: true, cart_count: countRes?.cnt || 0 })
 })
 
 api.put('/:id', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
+  const id = sanitizeDocId(c.req.param('id'))
   const body = await c.req.json().catch(() => null)
   if (!body || !body.quantity) return c.json({ error: 'quantity required' }, 400)
 
-  await c.env.DB.prepare('UPDATE cart_items SET quantity = ? WHERE id = ? AND user_id = ?')
-    .bind(body.quantity, id, user.id)
-    .run()
+  await fsUpdateDoc(
+    `users/${user.uid}/cartItems/${id}`,
+    { quantity: Math.max(1, Math.floor(Number(body.quantity))) },
+    [],
+    idToken
+  )
   return c.json({ success: true })
 })
 
 api.delete('/:id', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
-  await c.env.DB.prepare('DELETE FROM cart_items WHERE id = ? AND user_id = ?').bind(id, user.id).run()
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
+  const id = sanitizeDocId(c.req.param('id'))
+  await fsDeleteDoc(`users/${user.uid}/cartItems/${id}`, idToken)
   return c.json({ success: true })
 })
 
 api.get('/count', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ count: 0 })
-  const res = await c.env.DB.prepare('SELECT COUNT(*) as cnt FROM cart_items WHERE user_id = ?').bind(user.id).first()
-  return c.json({ count: res?.cnt || 0 })
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ count: 0 })
+  const docs = await fsRunQuery({ parentPath: `users/${user.uid}`, collectionId: 'cartItems', limit: 100, idToken }).catch(() => [])
+  return c.json({ count: docs.length })
 })
 
 export default api

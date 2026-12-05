@@ -1,15 +1,32 @@
 import type { Context, Next } from 'hono'
+import {
+  ADMIN_EMAIL,
+  fsGetDoc,
+  refreshFirebaseIdToken,
+  verifyFirebaseIdToken,
+} from './firestore-rest'
 
 export interface AppUser {
-  id: number
+  id: string
+  uid: string
   email: string
   full_name: string
   role: string
   company_name?: string
   country?: string
+  is_admin?: boolean
 }
 
-function getCookie(c: Context, name: string): string | undefined {
+export type AppBindings = {
+  STRIPE_SECRET_KEY?: string
+}
+
+export type AppVariables = {
+  user?: AppUser
+  idToken?: string
+}
+
+export function getCookie(c: Context, name: string): string | undefined {
   const header = c.req.header('Cookie')
   if (!header) return undefined
   const parts = header.split(';').map((p) => p.trim())
@@ -23,29 +40,68 @@ function getCookie(c: Context, name: string): string | undefined {
   return undefined
 }
 
-// Attaches c.var.user if a valid session cookie exists (does not block if absent)
-export async function attachUser(c: Context, next: Next) {
-  const token = getCookie(c, 'session_token')
-  const DB = c.env?.DB as D1Database | undefined
-  if (token && DB) {
-    const session = await DB.prepare(
-      `SELECT s.user_id, u.id, u.email, u.full_name, u.role, u.company_name, u.country
-       FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token = ? AND s.expires_at > datetime('now')`
+export function setAuthCookies(c: Context, idToken: string, refreshToken?: string) {
+  c.header(
+    'Set-Cookie',
+    `fb_id_token=${encodeURIComponent(idToken)}; Path=/; Max-Age=3500; HttpOnly; SameSite=Lax`,
+    { append: true }
+  )
+  if (refreshToken) {
+    c.header(
+      'Set-Cookie',
+      `fb_refresh_token=${encodeURIComponent(refreshToken)}; Path=/; Max-Age=${30 * 86400}; HttpOnly; SameSite=Lax`,
+      { append: true }
     )
-      .bind(token)
-      .first()
-    if (session) {
-      c.set('user', {
-        id: session.id,
-        email: session.email,
-        full_name: session.full_name,
-        role: session.role,
-        company_name: session.company_name,
-        country: session.country
-      } as AppUser)
+  }
+}
+
+export function clearAuthCookies(c: Context) {
+  c.header('Set-Cookie', 'fb_id_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', { append: true })
+  c.header('Set-Cookie', 'fb_refresh_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', { append: true })
+  // Clean up any legacy cookie from prior D1 sessions
+  c.header('Set-Cookie', 'session_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', { append: true })
+}
+
+// Attaches c.var.user & c.var.idToken if a valid Firebase ID token cookie/header exists
+export async function attachUser(c: Context, next: Next) {
+  if (c.req.path.startsWith('/static/')) {
+    await next()
+    return
+  }
+
+  const authHeader = c.req.header('Authorization')
+  let idToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : getCookie(c, 'fb_id_token')
+  const refreshToken = getCookie(c, 'fb_refresh_token')
+
+  let verified = idToken ? await verifyFirebaseIdToken(idToken) : null
+
+  if (!verified && refreshToken) {
+    const refreshed = await refreshFirebaseIdToken(refreshToken)
+    if (refreshed) {
+      idToken = refreshed.idToken
+      verified = await verifyFirebaseIdToken(idToken)
+      if (verified) {
+        setAuthCookies(c, refreshed.idToken, refreshed.refreshToken)
+      }
     }
   }
+
+  if (verified && idToken) {
+    const profileDoc = await fsGetDoc(`userProfiles/${verified.uid}`, idToken).catch(() => null)
+    const p = profileDoc?.data
+    c.set('idToken', idToken)
+    c.set('user', {
+      id: verified.uid,
+      uid: verified.uid,
+      email: verified.email,
+      full_name: String(p?.fullName || verified.displayName),
+      role: String(p?.role || 'buyer'),
+      company_name: p?.companyName ? String(p.companyName) : undefined,
+      country: p?.country ? String(p.country) : undefined,
+      is_admin: verified.emailVerified && verified.email === ADMIN_EMAIL,
+    } as AppUser)
+  }
+
   await next()
 }
 

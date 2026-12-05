@@ -3,31 +3,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:sandbox": "wrangler pages dev dist --local --ip 0.0.0.0 --port 3000",
+    "start": "node dist/index.js",
     "build:client": "esbuild src/lib/firebase.ts --bundle --format=esm --platform=browser --minify --outfile=public/static/js/firebase-app.js",
     "build": "npm run build:client && vite build",
-    "preview": "wrangler pages dev dist",
-    "deploy": "npm run build && wrangler pages deploy dist",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings",
-    "db:migrate:local": "wrangler d1 migrations apply globaltrade-hub-production --local",
-    "db:migrate:prod": "wrangler d1 migrations apply globaltrade-hub-production",
-    "db:seed": "wrangler d1 execute globaltrade-hub-production --local --file=./seed.sql",
-    "db:reset": "rm -rf .wrangler/state/v3/d1 && npm run db:migrate:local && npm run db:seed",
-    "db:console:local": "wrangler d1 execute globaltrade-hub-production --local"
+    "lint:rules": "eslint firestore.rules"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
-    "@types/sql.js": "^1.4.11",
+    "@hono/node-server": "^2.1.11",
     "eslint": "^10.15.0",
     "firebase": "^13.3.0",
-    "hono": "^4.12.27",
-    "sql.js": "^1.16.0"
+    "hono": "^4.12.27"
   },
   "devDependencies": {
     "@hono/vite-build": "^1.2.0",
     "@hono/vite-dev-server": "^0.25.2",
-    "@cloudflare/workers-types": "^4.20250705.0",
-    "vite": "^6.3.5",
-    "wrangler": "^4.4.0"
+    "vite": "^6.3.5"
   }
 }

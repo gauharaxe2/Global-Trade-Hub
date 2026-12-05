@@ -1,42 +1,84 @@
 import { Hono } from 'hono'
+import {
+  fsCreateDoc,
+  fsDeleteDoc,
+  fsGetDoc,
+  fsRunQuery,
+  listActiveProducts,
+  normalizeId,
+  sanitizeDocId,
+} from '../lib/firestore-data'
+import type { AppBindings, AppVariables } from '../lib/middleware'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 api.get('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ items: [] })
-  const { results } = await c.env.DB.prepare(
-    `SELECT w.id as wishlist_id, p.id as product_id, p.title, p.slug, p.main_image, p.price_min, p.price_max, p.currency, p.rating
-     FROM wishlist w JOIN products p ON p.id = w.product_id WHERE w.user_id = ? ORDER BY w.created_at DESC`
-  )
-    .bind(user.id)
-    .all()
-  return c.json({ items: results })
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ items: [] })
+
+  const [docs, products] = await Promise.all([
+    fsRunQuery({ parentPath: `users/${user.uid}`, collectionId: 'wishlistItems', limit: 200, idToken }).catch(() => []),
+    listActiveProducts(),
+  ])
+  const prodMap = new Map(products.map((p) => [String(p.id), p]))
+
+  const items = docs
+    .sort((a, b) => String(b.data.createdAt || '').localeCompare(String(a.data.createdAt || '')))
+    .map((d) => {
+      const p = prodMap.get(String(d.data.productId))
+      if (!p) return null
+      return {
+        wishlist_id: normalizeId(d._id),
+        product_id: p.id,
+        title: p.title,
+        slug: p.slug,
+        main_image: p.main_image,
+        price_min: p.price_min,
+        price_max: p.price_max,
+        currency: p.currency,
+        rating: p.rating,
+      }
+    })
+    .filter(Boolean)
+
+  return c.json({ items })
 })
 
 api.post('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
   const body = await c.req.json().catch(() => null)
   if (!body || !body.product_id) return c.json({ error: 'product_id required' }, 400)
 
-  const existing = await c.env.DB.prepare('SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?')
-    .bind(user.id, body.product_id)
-    .first()
+  const productId = sanitizeDocId(body.product_id)
+  const path = `users/${user.uid}/wishlistItems/${productId}`
+
+  const existing = await fsGetDoc(path, idToken).catch(() => null)
   if (existing) {
-    await c.env.DB.prepare('DELETE FROM wishlist WHERE id = ?').bind(existing.id).run()
+    await fsDeleteDoc(path, idToken)
     return c.json({ success: true, wishlisted: false })
   }
-  await c.env.DB.prepare('INSERT INTO wishlist (user_id, product_id) VALUES (?, ?)').bind(user.id, body.product_id).run()
-  return c.json({ success: true, wishlisted: true })
+
+  try {
+    await fsCreateDoc(path, { userId: user.uid, productId }, ['createdAt'], idToken)
+    return c.json({ success: true, wishlisted: true })
+  } catch (err: any) {
+    return c.json({
+      error: err?.message?.includes('PERMISSION_DENIED')
+        ? 'Catalog product is not yet synced to Firestore. Sign in as admin to sync the initial catalog.'
+        : err?.message || 'Failed to save wishlist item',
+    }, 400)
+  }
 })
 
 api.delete('/:id', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
-  await c.env.DB.prepare('DELETE FROM wishlist WHERE id = ? AND user_id = ?').bind(id, user.id).run()
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
+  const id = sanitizeDocId(c.req.param('id'))
+  await fsDeleteDoc(`users/${user.uid}/wishlistItems/${id}`, idToken)
   return c.json({ success: true })
 })
 

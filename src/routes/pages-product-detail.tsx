@@ -1,22 +1,19 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
 import { placeholderImg } from './pages-home'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import {
+  getEnrichedProductBySlug,
+  getProductPriceTiers,
+  getProductReviews,
+  listActiveProducts,
+} from '../lib/firestore-data'
 
-type Bindings = { DB: D1Database }
-const pages = new Hono<{ Bindings: Bindings }>()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/products/:slug', async (c) => {
   const slug = c.req.param('slug')
-  const product = await c.env.DB.prepare(
-    `SELECT p.*, s.company_name as supplier_name, s.slug as supplier_slug, s.country as supplier_country,
-            s.verified_badge, s.gold_supplier, s.response_rate, s.response_time, s.rating as supplier_rating,
-            s.total_transactions, s.year_established, s.business_type,
-            c.name as category_name, c.slug as category_slug
-     FROM products p JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN categories c ON c.id = p.category_id
-     WHERE p.slug = ?`
-  )
-    .bind(slug)
-    .first()
+  const product = await getEnrichedProductBySlug(slug)
 
   if (!product) {
     return c.html(
@@ -29,11 +26,13 @@ pages.get('/products/:slug', async (c) => {
     )
   }
 
-  const tiers = await c.env.DB.prepare(
-    `SELECT min_qty, max_qty, price FROM product_price_tiers WHERE product_id = ? ORDER BY min_qty ASC`
-  )
-    .bind(product.id)
-    .all()
+  const [tierRows, allProducts, reviewRows] = await Promise.all([
+    getProductPriceTiers(product.id),
+    listActiveProducts(),
+    getProductReviews(product.id),
+  ])
+
+  const tiers = { results: tierRows }
 
   const images: string[] = (() => {
     try {
@@ -46,19 +45,13 @@ pages.get('/products/:slug', async (c) => {
 
   const mainImg = images[0] || placeholderImg(product.title as string)
 
-  const related = await c.env.DB.prepare(
-    `SELECT id, title, slug, main_image, price_min, price_max, currency, rating FROM products
-     WHERE category_id = ? AND id != ? AND status='active' LIMIT 6`
-  )
-    .bind(product.category_id, product.id)
-    .all()
+  const related = {
+    results: allProducts
+      .filter((p) => p.category_id === product.category_id && String(p.id) !== String(product.id))
+      .slice(0, 6),
+  }
 
-  const reviews = await c.env.DB.prepare(
-    `SELECT r.rating, r.comment, r.created_at, u.full_name, u.company_name FROM reviews r
-     JOIN users u ON u.id = r.user_id WHERE r.product_id = ? ORDER BY r.created_at DESC LIMIT 10`
-  )
-    .bind(product.id)
-    .all()
+  const reviews = { results: reviewRows.slice(0, 10) }
 
   const priceStr =
     product.price_max && (product.price_max as number) > (product.price_min as number)

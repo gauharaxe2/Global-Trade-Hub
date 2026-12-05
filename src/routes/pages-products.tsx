@@ -1,17 +1,20 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import { listCategories, listSuppliers } from '../lib/firestore-data'
 
-type Bindings = { DB: D1Database }
-const pages = new Hono<{ Bindings: Bindings }>()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/products', async (c) => {
-  const categories = await c.env.DB.prepare(
-    `SELECT id, name, slug FROM categories WHERE parent_id IS NULL ORDER BY sort_order ASC`
-  ).all()
-
-  const countries = await c.env.DB.prepare(
-    `SELECT DISTINCT country FROM suppliers ORDER BY country ASC`
-  ).all()
+  const [allCategories, allSuppliers] = await Promise.all([listCategories(), listSuppliers()])
+  const categories = {
+    results: allCategories.filter((cat) => cat.parent_id === null),
+  }
+  const countries = {
+    results: Array.from(new Set(allSuppliers.map((s) => s.country).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b))
+      .map((country) => ({ country })),
+  }
 
   const content = `
   <div class="max-w-7xl mx-auto px-4 py-6">

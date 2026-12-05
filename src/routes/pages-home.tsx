@@ -1,45 +1,67 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import { listActiveProducts, listCategories, listSuppliers } from '../lib/firestore-data'
 
-type Bindings = { DB: D1Database }
-const pages = new Hono<{ Bindings: Bindings }>()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/', async (c) => {
-  const DB = c.env.DB
+  const [allCategories, allProducts, allSuppliers] = await Promise.all([
+    listCategories(),
+    listActiveProducts(),
+    listSuppliers(),
+  ])
 
-  const categories = await DB.prepare(
-    `SELECT id, name, slug, icon FROM categories WHERE parent_id IS NULL ORDER BY sort_order ASC LIMIT 12`
-  ).all()
+  const supMap = new Map(allSuppliers.map((s) => [String(s.id), s]))
+  const prodCountBySup = new Map<string, number>()
+  for (const p of allProducts) {
+    const k = String(p.supplier_id)
+    prodCountBySup.set(k, (prodCountBySup.get(k) || 0) + 1)
+  }
 
-  const featured = await DB.prepare(
-    `SELECT p.id, p.title, p.slug, p.main_image, p.price_min, p.price_max, p.currency, p.min_order_qty, p.unit,
-            p.rating, p.total_reviews, s.company_name as supplier_name, s.country as supplier_country, s.verified_badge
-     FROM products p JOIN suppliers s ON s.id = p.supplier_id
-     WHERE p.status='active' AND p.featured = 1 ORDER BY p.created_at DESC LIMIT 8`
-  ).all()
+  const categories = {
+    results: allCategories.filter((cat) => cat.parent_id === null).slice(0, 12),
+  }
 
-  const newArrivals = await DB.prepare(
-    `SELECT p.id, p.title, p.slug, p.main_image, p.price_min, p.price_max, p.currency, p.min_order_qty, p.unit,
-            p.rating, s.company_name as supplier_name, s.country as supplier_country
-     FROM products p JOIN suppliers s ON s.id = p.supplier_id
-     WHERE p.status='active' ORDER BY p.created_at DESC LIMIT 10`
-  ).all()
+  const enrichProduct = (p: (typeof allProducts)[number]) => {
+    const s = supMap.get(String(p.supplier_id))
+    return {
+      ...p,
+      supplier_name: s?.company_name || 'Global Supplier',
+      supplier_country: s?.country || p.origin_country || 'Global',
+      verified_badge: s?.verified_badge ?? 0,
+    }
+  }
 
-  const topSuppliers = await DB.prepare(
-    `SELECT id, company_name, slug, business_type, country, logo_url, verified_badge, gold_supplier, rating, total_transactions,
-            (SELECT COUNT(*) FROM products WHERE supplier_id = suppliers.id) as product_count
-     FROM suppliers ORDER BY gold_supplier DESC, rating DESC LIMIT 6`
-  ).all()
+  const sortedByNewest = [...allProducts].sort(
+    (a, b) => b.created_at.localeCompare(a.created_at) || Number(b.id) - Number(a.id)
+  )
 
-  const stats = await DB.prepare(
-    `SELECT
-      (SELECT COUNT(*) FROM suppliers) as supplier_count,
-      (SELECT COUNT(*) FROM products WHERE status='active') as product_count,
-      (SELECT COUNT(DISTINCT country) FROM suppliers) as country_count,
-      (SELECT COUNT(*) FROM orders) as order_count`
-  ).first()
+  const featured = {
+    results: sortedByNewest.filter((p) => p.featured).slice(0, 8).map(enrichProduct),
+  }
 
-  const catIcons: Record<string, string> = {}
+  const newArrivals = {
+    results: sortedByNewest.slice(0, 10).map(enrichProduct),
+  }
+
+  const topSuppliers = {
+    results: [...allSuppliers]
+      .sort((a, b) => b.gold_supplier - a.gold_supplier || b.rating - a.rating)
+      .slice(0, 6)
+      .map((s) => ({
+        ...s,
+        product_count: prodCountBySup.get(String(s.id)) || 0,
+      })),
+  }
+
+  const distinctCountries = new Set(allSuppliers.map((s) => s.country).filter(Boolean))
+  const stats = {
+    supplier_count: allSuppliers.length,
+    product_count: allProducts.length,
+    country_count: distinctCountries.size,
+  }
+
   const content = `
   <!-- HERO -->
   <section class="relative bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900 hero-pattern overflow-hidden">

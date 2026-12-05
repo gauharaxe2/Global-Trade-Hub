@@ -1,11 +1,22 @@
 import { Hono } from 'hono'
-import { hashPassword, verifyPassword, generateToken, slugify } from '../lib/auth'
-import firebaseConfig from '../../firebase-applet-config.json'
+import {
+  ADMIN_EMAIL,
+  firebasePasswordAuth,
+  fsRunQuery,
+  verifyFirebaseIdToken,
+} from '../lib/firestore-rest'
+import {
+  ensureUserProfileInFirestore,
+  seedCatalogToFirestore,
+} from '../lib/firestore-data'
+import {
+  clearAuthCookies,
+  setAuthCookies,
+  type AppBindings,
+  type AppVariables,
+} from '../lib/middleware'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
-
-const SESSION_DAYS = 30
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 api.post('/register', async (c) => {
   const body = await c.req.json().catch(() => null)
@@ -15,7 +26,10 @@ api.post('/register', async (c) => {
   if (!email || !password || !full_name || !role) {
     return c.json({ error: 'Missing required fields' }, 400)
   }
-  if (password.length < 6) {
+  if (String(email).toLowerCase().endsWith('@demo.com')) {
+    return c.json({ error: 'Demo accounts are disabled. Please use your real account or Continue with Google.' }, 403)
+  }
+  if (String(password).length < 6) {
     return c.json({ error: 'Password must be at least 6 characters' }, 400)
   }
   const allowedRoles = ['buyer', 'dropshipper', 'manufacturer', 'wholesaler']
@@ -23,44 +37,25 @@ api.post('/register', async (c) => {
     return c.json({ error: 'Invalid role' }, 400)
   }
 
-  const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email.toLowerCase()).first()
-  if (existing) return c.json({ error: 'Email already registered' }, 409)
-
-  const passwordHash = await hashPassword(password)
-  const result = await c.env.DB.prepare(
-    `INSERT INTO users (email, password_hash, full_name, role, company_name, country, phone, is_verified)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
-  )
-    .bind(email.toLowerCase(), passwordHash, full_name, role, company_name || null, country || null, phone || null)
-    .run()
-
-  const userId = result.meta.last_row_id as number
-
-  // Auto-create supplier profile for manufacturer/wholesaler
-  if (role === 'manufacturer' || role === 'wholesaler') {
-    const baseSlug = slugify(company_name || full_name)
-    let slug = baseSlug
-    let n = 1
-    while (await c.env.DB.prepare('SELECT id FROM suppliers WHERE slug = ?').bind(slug).first()) {
-      slug = `${baseSlug}-${n++}`
-    }
-    await c.env.DB.prepare(
-      `INSERT INTO suppliers (user_id, company_name, slug, business_type, country, description)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-      .bind(userId, company_name || full_name, slug, role, country || 'Global', `${company_name || full_name} is a ${role} on GlobalTrade Hub.`)
-      .run()
+  const authRes = await firebasePasswordAuth('signUp', String(email).toLowerCase(), String(password))
+  if (!authRes.ok) {
+    return c.json({ error: authRes.error }, 400)
   }
 
-  const token = generateToken()
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString()
-  await c.env.DB.prepare('INSERT INTO sessions (user_id, token, expires_at) VALUES (?, ?, ?)').bind(userId, token, expiresAt).run()
-
-  c.header(
-    'Set-Cookie',
-    `session_token=${token}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; SameSite=Lax`
-  )
-  return c.json({ success: true, user: { id: userId, email, full_name, role } })
+  setAuthCookies(c, authRes.idToken, authRes.refreshToken)
+  return c.json({
+    success: true,
+    user: {
+      id: authRes.uid,
+      uid: authRes.uid,
+      email: String(email).toLowerCase(),
+      full_name: String(full_name),
+      role,
+      company_name: company_name || undefined,
+      country: country || undefined,
+      phone: phone || undefined,
+    },
+  })
 })
 
 api.post('/login', async (c) => {
@@ -72,101 +67,96 @@ api.post('/login', async (c) => {
     return c.json({ error: 'Demo sign-in is disabled. Please sign in with your account or Google.' }, 403)
   }
 
-  const user = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email.toLowerCase()).first()
-  if (!user) return c.json({ error: 'Invalid email or password' }, 401)
+  const authRes = await firebasePasswordAuth('signIn', String(email).toLowerCase(), String(password))
+  if (!authRes.ok) {
+    return c.json({ error: authRes.error }, 401)
+  }
 
-  const valid = await verifyPassword(password, user.password_hash as string)
-  if (!valid) return c.json({ error: 'Invalid email or password' }, 401)
+  const verified = await verifyFirebaseIdToken(authRes.idToken)
+  let user: any = {
+    id: authRes.uid,
+    uid: authRes.uid,
+    email: String(email).toLowerCase(),
+    full_name: verified?.displayName || String(email).split('@')[0],
+    role: 'buyer',
+  }
+  if (verified?.emailVerified) {
+    user = await ensureUserProfileInFirestore({
+      uid: verified.uid,
+      email: verified.email,
+      fullName: verified.displayName,
+      idToken: authRes.idToken,
+    }).catch(() => user)
+  }
 
-  const token = generateToken()
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString()
-  await c.env.DB.prepare('INSERT INTO sessions (user_id, token, expires_at) VALUES (?, ?, ?)').bind(user.id, token, expiresAt).run()
-
-  c.header(
-    'Set-Cookie',
-    `session_token=${token}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; SameSite=Lax`
-  )
-  return c.json({
-    success: true,
-    user: { id: user.id, email: user.email, full_name: user.full_name, role: user.role, company_name: user.company_name }
-  })
+  setAuthCookies(c, authRes.idToken, authRes.refreshToken)
+  return c.json({ success: true, user })
 })
 
 api.post('/firebase', async (c) => {
   const body = await c.req.json().catch(() => null)
   const idToken = body?.idToken
+  const refreshToken = typeof body?.refreshToken === 'string' ? body.refreshToken : undefined
   const preferredRole = body?.role
   if (!idToken || typeof idToken !== 'string') {
     return c.json({ error: 'idToken required' }, 400)
   }
 
-  const lookupRes = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken })
-    }
-  )
-  const lookupData = await lookupRes.json<any>().catch(() => null)
-  const fbUser = lookupData?.users?.[0]
-  if (!lookupRes.ok || !fbUser?.email || !fbUser?.emailVerified) {
+  const verified = await verifyFirebaseIdToken(idToken)
+  if (!verified || !verified.emailVerified) {
     return c.json({ error: 'Invalid or unverified Firebase token' }, 401)
   }
 
-  const email = String(fbUser.email).toLowerCase()
-  const fullName = String(fbUser.displayName || email.split('@')[0] || 'Trade Member')
-  const allowedRoles = ['buyer', 'dropshipper', 'manufacturer', 'wholesaler']
-  const role = allowedRoles.includes(preferredRole) ? preferredRole : 'buyer'
+  const user = await ensureUserProfileInFirestore({
+    uid: verified.uid,
+    email: verified.email,
+    fullName: verified.displayName,
+    role: typeof preferredRole === 'string' ? preferredRole : undefined,
+    companyName: typeof body?.company_name === 'string' ? body.company_name : undefined,
+    country: typeof body?.country === 'string' ? body.country : undefined,
+    phone: typeof body?.phone === 'string' ? body.phone : undefined,
+    idToken,
+  })
 
-  let user: any = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first()
-  if (!user) {
-    const randomPass = await hashPassword(generateToken())
-    const res = await c.env.DB.prepare(
-      `INSERT INTO users (email, password_hash, full_name, role, is_verified) VALUES (?, ?, ?, ?, 1)`
-    )
-      .bind(email, randomPass, fullName, role)
-      .run()
-    const userId = res.meta.last_row_id as number
-
-    if (role === 'manufacturer' || role === 'wholesaler') {
-      const baseSlug = slugify(fullName) || 'supplier'
-      let slug = baseSlug
-      let n = 1
-      while (await c.env.DB.prepare('SELECT id FROM suppliers WHERE slug = ?').bind(slug).first()) {
-        slug = `${baseSlug}-${n++}`
+  // If the admin signs in and Firestore categories collection is empty, automatically seed the catalog
+  if (verified.email === ADMIN_EMAIL) {
+    try {
+      const existingCats = await fsRunQuery({ collectionId: 'categories', limit: 1, idToken })
+      if (existingCats.length === 0) {
+        await seedCatalogToFirestore(idToken, verified.uid)
       }
-      await c.env.DB.prepare(
-        `INSERT INTO suppliers (user_id, company_name, slug, business_type, country, description)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-        .bind(userId, fullName, slug, role, 'Global', `${fullName} is a ${role} on GlobalTrade Hub.`)
-        .run()
+    } catch {
+      // Non-fatal; admin can retry via POST /api/auth/seed-catalog
     }
-    user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first()
   }
 
-  const token = generateToken()
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString()
-  await c.env.DB.prepare('INSERT INTO sessions (user_id, token, expires_at) VALUES (?, ?, ?)').bind(user.id, token, expiresAt).run()
-
-  c.header(
-    'Set-Cookie',
-    `session_token=${token}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; SameSite=Lax`
-  )
+  setAuthCookies(c, idToken, refreshToken)
   return c.json({
     success: true,
-    user: { id: user.id, email: user.email, full_name: user.full_name, role: user.role, company_name: user.company_name }
+    user: {
+      ...user,
+      is_admin: verified.email === ADMIN_EMAIL,
+    },
   })
 })
 
-api.post('/logout', async (c) => {
-  const cookie = c.req.header('Cookie') || ''
-  const match = cookie.match(/session_token=([^;]+)/)
-  if (match) {
-    await c.env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(decodeURIComponent(match[1])).run()
+// Admin-only endpoint to populate/refresh the initial B2B catalog in Firestore
+api.post('/seed-catalog', async (c) => {
+  const user = c.get('user')
+  const idToken = c.get('idToken')
+  if (!user || !idToken || !user.is_admin) {
+    return c.json({ error: 'Admin Firebase account required' }, 403)
   }
-  c.header('Set-Cookie', 'session_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax')
+  try {
+    const counts = await seedCatalogToFirestore(idToken, user.uid)
+    return c.json({ success: true, seeded: counts })
+  } catch (err: any) {
+    return c.json({ error: err?.message || 'Failed to seed catalog to Firestore' }, 500)
+  }
+})
+
+api.post('/logout', async (c) => {
+  clearAuthCookies(c)
   return c.json({ success: true })
 })
 

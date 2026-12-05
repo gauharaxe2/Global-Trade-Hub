@@ -1,153 +1,350 @@
 import { Hono } from 'hono'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import {
+  clamp,
+  fsCreateDoc,
+  fsGetDoc,
+  fsRunQuery,
+  fsUpdateDoc,
+  generateNumericId,
+  getProductById,
+  listSuppliers,
+  normalizeId,
+  sanitizeDocId,
+} from '../lib/firestore-data'
+import { FirestoreApiError } from '../lib/firestore-rest'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
-function isSeller(role: string) {
+function isSellerRole(role: string) {
   return role === 'manufacturer' || role === 'wholesaler'
 }
 
 // GET /api/messages/conversations - list conversations for current user
 api.get('/conversations', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
-  let sql: string
-  if (isSeller(user.role)) {
-    sql = `SELECT co.*, u.full_name as buyer_name, u.company_name as buyer_company, u.avatar_url as buyer_avatar
-           FROM conversations co JOIN users u ON u.id = co.buyer_id
-           WHERE co.seller_user_id = ? ORDER BY co.last_message_at DESC`
-  } else {
-    sql = `SELECT co.*, u.full_name as seller_name, s.company_name as seller_company, s.slug as seller_slug
-           FROM conversations co JOIN users u ON u.id = co.seller_user_id
-           LEFT JOIN suppliers s ON s.id = co.supplier_id
-           WHERE co.buyer_id = ? ORDER BY co.last_message_at DESC`
+  const seller = isSellerRole(user.role)
+  const whereField = seller ? 'sellerUid' : 'buyerUid'
+
+  try {
+    const [docs, suppliers] = await Promise.all([
+      fsRunQuery({
+        collectionId: 'conversations',
+        where: [{ field: whereField, op: 'EQUAL', value: user.uid }],
+        limit: 100,
+        idToken,
+      }),
+      listSuppliers(),
+    ])
+    const supMap = new Map(suppliers.map((s) => [String(s.id), s]))
+    const profileCache = new Map<string, { fullName: string; companyName: string }>()
+
+    const getProf = async (uid: string) => {
+      if (!uid) return { fullName: 'Trade Member', companyName: '' }
+      const hit = profileCache.get(uid)
+      if (hit) return hit
+      const p = await fsGetDoc(`userProfiles/${uid}`, idToken).catch(() => null)
+      const val = {
+        fullName: String(p?.data?.fullName || 'Trade Member'),
+        companyName: String(p?.data?.companyName || ''),
+      }
+      profileCache.set(uid, val)
+      return val
+    }
+
+    const conversations = await Promise.all(
+      docs.map(async (d) => {
+        const buyerUid = String(d.data.buyerUid || '')
+        const sellerUid = String(d.data.sellerUid || '')
+        const sup = d.data.supplierId ? supMap.get(String(d.data.supplierId)) : undefined
+        const other = seller ? await getProf(buyerUid) : await getProf(sellerUid)
+        return {
+          id: normalizeId(d.data.id ?? d._id),
+          buyer_id: buyerUid,
+          seller_user_id: sellerUid,
+          supplier_id: d.data.supplierId ? normalizeId(d.data.supplierId) : null,
+          product_id: d.data.productId ? normalizeId(d.data.productId) : null,
+          subject: String(d.data.subject || 'Trade Inquiry'),
+          last_message: String(d.data.lastMessage || ''),
+          last_message_at: String(d.data.updatedAt || d.data.createdAt || new Date().toISOString()),
+          buyer_unread: Number(d.data.buyerUnread ?? 0),
+          seller_unread: Number(d.data.sellerUnread ?? 0),
+          ...(seller
+            ? { buyer_name: other.fullName, buyer_company: other.companyName, buyer_avatar: null }
+            : {
+                seller_name: other.fullName,
+                seller_company: sup?.company_name || other.companyName || 'Global Supplier',
+                seller_slug: sup?.slug || '',
+              }),
+        }
+      })
+    )
+
+    conversations.sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
+    return c.json({ conversations, is_seller: seller })
+  } catch (err: any) {
+    return c.json({ error: err?.message || 'Failed to load conversations' }, 500)
   }
-  const { results } = await c.env.DB.prepare(sql).bind(user.id).all()
-  return c.json({ conversations: results, is_seller: isSeller(user.role) })
 })
 
 // GET /api/messages/unread-count
 api.get('/unread-count', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ count: 0 })
-  const col = isSeller(user.role) ? 'seller_unread' : 'buyer_unread'
-  const idCol = isSeller(user.role) ? 'seller_user_id' : 'buyer_id'
-  const row = await c.env.DB.prepare(
-    `SELECT COALESCE(SUM(${col}),0) as cnt FROM conversations WHERE ${idCol} = ?`
-  )
-    .bind(user.id)
-    .first()
-  return c.json({ count: row?.cnt || 0 })
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ count: 0 })
+
+  const seller = isSellerRole(user.role)
+  try {
+    const docs = await fsRunQuery({
+      collectionId: 'conversations',
+      where: [{ field: seller ? 'sellerUid' : 'buyerUid', op: 'EQUAL', value: user.uid }],
+      limit: 100,
+      idToken,
+    })
+    const field = seller ? 'sellerUnread' : 'buyerUnread'
+    const count = docs.reduce((sum, d) => sum + Number(d.data[field] ?? 0), 0)
+    return c.json({ count })
+  } catch {
+    return c.json({ count: 0 })
+  }
 })
 
-// POST /api/messages/start - start (or reuse) a conversation with a supplier, optionally about a product
-// body: { supplier_id, product_id?, message }
+// POST /api/messages/start - start (or reuse) a conversation with a supplier
 api.post('/start', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
   const body = await c.req.json().catch(() => null)
-  if (!body || !body.supplier_id || !body.message) return c.json({ error: 'supplier_id and message required' }, 400)
-
-  const supplier = await c.env.DB.prepare('SELECT id, user_id, company_name FROM suppliers WHERE id = ?')
-    .bind(body.supplier_id)
-    .first()
-  if (!supplier) return c.json({ error: 'Supplier not found' }, 404)
-  if (supplier.user_id === user.id) return c.json({ error: 'Cannot message yourself' }, 400)
-
-  let convo = await c.env.DB.prepare(
-    `SELECT * FROM conversations WHERE buyer_id = ? AND seller_user_id = ? AND (product_id = ? OR (product_id IS NULL AND ? IS NULL))`
-  )
-    .bind(user.id, supplier.user_id, body.product_id || null, body.product_id || null)
-    .first()
-
-  let conversationId: number
-  if (convo) {
-    conversationId = convo.id as number
-    await c.env.DB.prepare(
-      `UPDATE conversations SET last_message = ?, last_message_at = CURRENT_TIMESTAMP, seller_unread = seller_unread + 1 WHERE id = ?`
-    )
-      .bind(body.message.slice(0, 200), conversationId)
-      .run()
-  } else {
-    const result = await c.env.DB.prepare(
-      `INSERT INTO conversations (buyer_id, seller_user_id, supplier_id, product_id, subject, last_message, seller_unread)
-       VALUES (?, ?, ?, ?, ?, ?, 1)`
-    )
-      .bind(user.id, supplier.user_id, supplier.id, body.product_id || null, body.subject || `Inquiry to ${supplier.company_name}`, body.message.slice(0, 200))
-      .run()
-    conversationId = result.meta.last_row_id as number
+  if (!body || !body.supplier_id || !body.message) {
+    return c.json({ error: 'supplier_id and message required' }, 400)
   }
 
-  await c.env.DB.prepare(`INSERT INTO conversation_messages (conversation_id, sender_id, body) VALUES (?, ?, ?)`)
-    .bind(conversationId, user.id, body.message)
-    .run()
+  const supplierId = sanitizeDocId(body.supplier_id)
+  const supDoc = await fsGetDoc(`suppliers/${supplierId}`, idToken).catch(() => null)
+  if (!supDoc) {
+    return c.json(
+      { error: 'Supplier not found in Firestore. Please sign in as admin first to seed the catalog.' },
+      404
+    )
+  }
 
-  return c.json({ success: true, conversation_id: conversationId })
+  const sellerUid = String(supDoc.data.ownerUid || '')
+  const companyName = String(supDoc.data.companyName || 'Supplier')
+  if (!sellerUid) return c.json({ error: 'Supplier owner not configured' }, 400)
+  if (sellerUid === user.uid) return c.json({ error: 'Cannot message yourself' }, 400)
+
+  const productId = body.product_id ? sanitizeDocId(body.product_id) : undefined
+  const messageBody = clamp(body.message, 4000)
+  const preview = clamp(messageBody, 200)
+
+  try {
+    const existing = await fsRunQuery({
+      collectionId: 'conversations',
+      where: [{ field: 'buyerUid', op: 'EQUAL', value: user.uid }],
+      limit: 100,
+      idToken,
+    })
+
+    const match = existing.find((d) => {
+      const sameSeller = String(d.data.sellerUid) === sellerUid
+      const existingProd = d.data.productId ? String(d.data.productId) : undefined
+      return sameSeller && existingProd === productId
+    })
+
+    let conversationId: string
+    if (match) {
+      conversationId = match._id
+      await fsUpdateDoc(
+        `conversations/${conversationId}`,
+        {
+          lastMessage: preview,
+          sellerUnread: Number(match.data.sellerUnread ?? 0) + 1,
+        },
+        ['updatedAt'],
+        idToken
+      )
+    } else {
+      conversationId = generateNumericId()
+      const convoData: Record<string, unknown> = {
+        id: conversationId,
+        buyerUid: user.uid,
+        sellerUid,
+        supplierId,
+        subject: clamp(body.subject || `Inquiry to ${companyName}`, 200),
+        lastMessage: preview,
+        buyerUnread: 0,
+        sellerUnread: 1,
+      }
+      if (productId) convoData.productId = productId
+      await fsCreateDoc(`conversations/${conversationId}`, convoData, ['createdAt', 'updatedAt'], idToken)
+    }
+
+    const msgId = generateNumericId()
+    await fsCreateDoc(
+      `conversations/${conversationId}/messages/${msgId}`,
+      {
+        conversationId,
+        buyerUid: user.uid,
+        sellerUid,
+        senderUid: user.uid,
+        body: messageBody,
+      },
+      ['createdAt'],
+      idToken
+    )
+
+    return c.json({ success: true, conversation_id: normalizeId(conversationId) })
+  } catch (err: any) {
+    if (err instanceof FirestoreApiError) {
+      return c.json({ error: err.message }, err.status === 403 ? 403 : 400)
+    }
+    return c.json({ error: err?.message || 'Failed to send message' }, 500)
+  }
 })
 
 // GET /api/messages/:id - conversation thread
 api.get('/:id', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
-  const convo = await c.env.DB.prepare(
-    `SELECT co.*, bu.full_name as buyer_name, bu.company_name as buyer_company,
-            su.full_name as seller_name, s.company_name as seller_company, s.slug as seller_slug,
-            p.title as product_title, p.slug as product_slug
-     FROM conversations co
-     JOIN users bu ON bu.id = co.buyer_id
-     JOIN users su ON su.id = co.seller_user_id
-     LEFT JOIN suppliers s ON s.id = co.supplier_id
-     LEFT JOIN products p ON p.id = co.product_id
-     WHERE co.id = ?`
-  )
-    .bind(id)
-    .first()
+  const id = sanitizeDocId(c.req.param('id'))
+  if (!id) return c.json({ error: 'Conversation not found' }, 404)
 
-  if (!convo) return c.json({ error: 'Conversation not found' }, 404)
-  if (convo.buyer_id !== user.id && convo.seller_user_id !== user.id) return c.json({ error: 'Access denied' }, 403)
+  try {
+    const convoDoc = await fsGetDoc(`conversations/${id}`, idToken)
+    if (!convoDoc) return c.json({ error: 'Conversation not found' }, 404)
 
-  // Mark read for current side
-  const unreadCol = user.id === convo.buyer_id ? 'buyer_unread' : 'seller_unread'
-  await c.env.DB.prepare(`UPDATE conversations SET ${unreadCol} = 0 WHERE id = ?`).bind(id).run()
+    const buyerUid = String(convoDoc.data.buyerUid || '')
+    const sellerUid = String(convoDoc.data.sellerUid || '')
+    if (buyerUid !== user.uid && sellerUid !== user.uid && !user.is_admin) {
+      return c.json({ error: 'Access denied' }, 403)
+    }
 
-  const { results: messages } = await c.env.DB.prepare(
-    `SELECT cm.*, u.full_name as sender_name FROM conversation_messages cm JOIN users u ON u.id = cm.sender_id
-     WHERE cm.conversation_id = ? ORDER BY cm.created_at ASC`
-  )
-    .bind(id)
-    .all()
+    // Mark read for current participant
+    const unreadField = user.uid === buyerUid ? 'buyerUnread' : 'sellerUnread'
+    if (Number(convoDoc.data[unreadField] ?? 0) > 0) {
+      await fsUpdateDoc(`conversations/${id}`, { [unreadField]: 0 }, ['updatedAt'], idToken).catch(() => {})
+    }
 
-  return c.json({ conversation: convo, messages })
+    const [buyerProf, sellerProf, suppliers, product, msgDocs] = await Promise.all([
+      fsGetDoc(`userProfiles/${buyerUid}`, idToken).catch(() => null),
+      fsGetDoc(`userProfiles/${sellerUid}`, idToken).catch(() => null),
+      listSuppliers(),
+      convoDoc.data.productId ? getProductById(convoDoc.data.productId, idToken).catch(() => null) : Promise.resolve(null),
+      fsRunQuery({
+        parentPath: `conversations/${id}`,
+        collectionId: 'messages',
+        where: [{ field: user.uid === buyerUid ? 'buyerUid' : 'sellerUid', op: 'EQUAL', value: user.uid }],
+        limit: 200,
+        idToken,
+      }),
+    ])
+
+    const sup = convoDoc.data.supplierId
+      ? suppliers.find((s) => String(s.id) === String(convoDoc.data.supplierId))
+      : undefined
+
+    const buyerName = String(buyerProf?.data?.fullName || 'Buyer')
+    const sellerName = String(sellerProf?.data?.fullName || 'Supplier')
+
+    const messages = msgDocs
+      .map((m) => ({
+        id: normalizeId(m._id),
+        conversation_id: normalizeId(id),
+        sender_id: String(m.data.senderUid || ''),
+        sender_name: m.data.senderUid === buyerUid ? buyerName : sellerName,
+        body: String(m.data.body || ''),
+        created_at: String(m.data.createdAt || new Date().toISOString()),
+      }))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+
+    return c.json({
+      conversation: {
+        id: normalizeId(convoDoc.data.id ?? id),
+        buyer_id: buyerUid,
+        seller_user_id: sellerUid,
+        supplier_id: convoDoc.data.supplierId ? normalizeId(convoDoc.data.supplierId) : null,
+        product_id: convoDoc.data.productId ? normalizeId(convoDoc.data.productId) : null,
+        subject: String(convoDoc.data.subject || 'Trade Inquiry'),
+        last_message: String(convoDoc.data.lastMessage || ''),
+        last_message_at: String(convoDoc.data.updatedAt || convoDoc.data.createdAt || new Date().toISOString()),
+        buyer_name: buyerName,
+        buyer_company: String(buyerProf?.data?.companyName || ''),
+        seller_name: sellerName,
+        seller_company: sup?.company_name || String(sellerProf?.data?.companyName || 'Global Supplier'),
+        seller_slug: sup?.slug || '',
+        product_title: product?.title || null,
+        product_slug: product?.slug || null,
+      },
+      messages,
+    })
+  } catch (err: any) {
+    if (err instanceof FirestoreApiError && err.status === 403) {
+      return c.json({ error: 'Access denied' }, 403)
+    }
+    return c.json({ error: err?.message || 'Failed to load conversation' }, 500)
+  }
 })
 
 // POST /api/messages/:id/reply
 api.post('/:id/reply', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
+
+  const id = sanitizeDocId(c.req.param('id'))
   const body = await c.req.json().catch(() => null)
-  if (!body || !body.message) return c.json({ error: 'message required' }, 400)
+  if (!id || !body || !body.message) return c.json({ error: 'message required' }, 400)
 
-  const convo = await c.env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(id).first()
-  if (!convo) return c.json({ error: 'Conversation not found' }, 404)
-  if (convo.buyer_id !== user.id && convo.seller_user_id !== user.id) return c.json({ error: 'Access denied' }, 403)
+  try {
+    const convoDoc = await fsGetDoc(`conversations/${id}`, idToken)
+    if (!convoDoc) return c.json({ error: 'Conversation not found' }, 404)
 
-  await c.env.DB.prepare(`INSERT INTO conversation_messages (conversation_id, sender_id, body) VALUES (?, ?, ?)`)
-    .bind(id, user.id, body.message)
-    .run()
+    const buyerUid = String(convoDoc.data.buyerUid || '')
+    const sellerUid = String(convoDoc.data.sellerUid || '')
+    if (buyerUid !== user.uid && sellerUid !== user.uid) {
+      return c.json({ error: 'Access denied' }, 403)
+    }
 
-  const otherUnreadCol = user.id === convo.buyer_id ? 'seller_unread' : 'buyer_unread'
-  await c.env.DB.prepare(
-    `UPDATE conversations SET last_message = ?, last_message_at = CURRENT_TIMESTAMP, ${otherUnreadCol} = ${otherUnreadCol} + 1 WHERE id = ?`
-  )
-    .bind(body.message.slice(0, 200), id)
-    .run()
+    const messageBody = clamp(body.message, 4000)
+    const msgId = generateNumericId()
 
-  return c.json({ success: true })
+    await fsCreateDoc(
+      `conversations/${id}/messages/${msgId}`,
+      {
+        conversationId: id,
+        buyerUid,
+        sellerUid,
+        senderUid: user.uid,
+        body: messageBody,
+      },
+      ['createdAt'],
+      idToken
+    )
+
+    const otherUnreadField = user.uid === buyerUid ? 'sellerUnread' : 'buyerUnread'
+    await fsUpdateDoc(
+      `conversations/${id}`,
+      {
+        lastMessage: clamp(messageBody, 200),
+        [otherUnreadField]: Number(convoDoc.data[otherUnreadField] ?? 0) + 1,
+      },
+      ['updatedAt'],
+      idToken
+    )
+
+    return c.json({ success: true })
+  } catch (err: any) {
+    if (err instanceof FirestoreApiError) {
+      return c.json({ error: err.message }, err.status === 403 ? 403 : 400)
+    }
+    return c.json({ error: err?.message || 'Failed to send reply' }, 500)
+  }
 })
 
 export default api

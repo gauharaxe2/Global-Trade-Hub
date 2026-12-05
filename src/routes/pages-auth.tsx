@@ -13,7 +13,7 @@ pages.get('/login', async (c) => {
           <i class="fas fa-globe-americas text-white text-2xl"></i>
         </div>
         <h1 class="font-display font-700 text-2xl text-navy-900">Welcome Back</h1>
-        <p class="text-sm text-gray-500 mt-1">Sign in to your GlobalTrade Hub account</p>
+        <p class="text-sm text-gray-500 mt-1">Sign in to your Axe's Era Trade HUB account</p>
       </div>
       <form id="login-form" class="space-y-4">
         <input type="hidden" name="redirect" value="${redirect}" />
@@ -106,7 +106,7 @@ pages.get('/register', async (c) => {
       <p class="text-center text-sm text-gray-500 mt-6">Already have an account? <a href="/login" class="text-brand-500 font-medium hover:underline">Sign In</a></p>
     </div>
   </div>`
-  return c.html(layout(content, { title: 'Join GlobalTrade Hub', pageScript: '/static/js/register.js' }))
+  return c.html(layout(content, { title: "Join Axe's Era Trade HUB", pageScript: '/static/js/register.js' }))
 })
 
 pages.get('/sell', async (c) => {
@@ -139,7 +139,7 @@ pages.get('/sell', async (c) => {
       <a href="/register?role=wholesaler" class="border border-navy-800 text-navy-800 hover:bg-navy-50 font-semibold px-8 py-3.5 rounded-lg transition">Register as Wholesaler</a>
     </div>
   </div>`
-  return c.html(layout(content, { title: 'Sell on GlobalTrade Hub' }))
+  return c.html(layout(content, { title: "Sell on Axe's Era Trade HUB" }))
 })
 
 pages.get('/help', async (c) => {

@@ -142,7 +142,8 @@ export async function signInWithGoogle(preferredRole?: string) {
   const credential = await signInWithPopup(auth, provider);
   await syncSignedInUserToFirestore(credential.user, preferredRole);
   const idToken = await credential.user.getIdToken();
-  return { user: credential.user, idToken };
+  const refreshToken = credential.user.refreshToken;
+  return { user: credential.user, idToken, refreshToken };
 }
 
 export async function signOutFirebase() {

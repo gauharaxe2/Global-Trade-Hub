@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
+import type { AppBindings, AppVariables } from '../lib/middleware'
 
-type Bindings = { DB: D1Database }
-const pages = new Hono<{ Bindings: Bindings }>()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/cart', async (c) => {
   const content = `

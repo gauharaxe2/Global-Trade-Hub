@@ -1,8 +1,5 @@
 import { Hono } from 'hono'
-import { serveStatic } from 'hono/cloudflare-workers'
-import { attachUser } from './lib/middleware'
-import type { AppUser } from './lib/middleware'
-import { ensureDbInitialized } from './lib/db-init'
+import { attachUser, type AppBindings, type AppVariables } from './lib/middleware'
 
 import apiAuth from './routes/api-auth'
 import apiProducts from './routes/api-products'
@@ -30,23 +27,8 @@ import pagesDashboard from './routes/pages-dashboard'
 import pagesMessages from './routes/pages-messages'
 import pagesSourcing from './routes/pages-sourcing'
 
-type Bindings = { DB: D1Database; STRIPE_SECRET_KEY?: string }
-type Variables = { user?: AppUser }
+const app = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
-const app = new Hono<{ Bindings: Bindings; Variables: Variables }>()
-
-app.use('/static/*', async (c, next) => {
-  if ((c.env as Record<string, unknown> | undefined)?.__STATIC_CONTENT) {
-    return serveStatic({ root: './public' })(c, next)
-  }
-  await next()
-})
-app.use('*', async (c, next) => {
-  if (!c.req.path.startsWith('/static/') && c.env?.DB) {
-    await ensureDbInitialized(c.env.DB)
-  }
-  await next()
-})
 app.use('*', attachUser)
 
 // ---- API routes ----

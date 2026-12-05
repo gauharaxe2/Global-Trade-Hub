@@ -1,34 +1,77 @@
 import { Hono } from 'hono'
 import { testStoreConnection, pushProductToStore, PLATFORM_META, ALL_PLATFORMS } from '../lib/connectors'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import {
+  clamp,
+  fsCommit,
+  fsCreateDoc,
+  fsGetDoc,
+  fsRunQuery,
+  fsUpdateDoc,
+  generateNumericId,
+  getProductById,
+  normalizeId,
+  sanitizeDocId,
+} from '../lib/firestore-data'
+import { FirestoreApiError, type FsCommitWrite } from '../lib/firestore-rest'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
+
+// Store API credentials are intentionally NOT persisted to Firestore (per firebase-blueprint.json & firestore.rules).
+// They are held transiently in memory for the current server session only.
+interface TransientStoreCreds {
+  api_key?: string
+  api_secret?: string
+  access_token?: string
+}
+const transientCreds = new Map<string, TransientStoreCreds>()
+
+function credKey(uid: string, storeId: string) {
+  return `${uid}:${storeId}`
+}
 
 // GET /api/stores/platforms - metadata about supported platforms
 api.get('/platforms', async (c) => {
   return c.json({
-    platforms: ALL_PLATFORMS.map((p) => ({ key: p, ...PLATFORM_META[p] }))
+    platforms: ALL_PLATFORMS.map((p) => ({ key: p, ...PLATFORM_META[p] })),
   })
 })
 
 // GET /api/stores - list current user's store connections
 api.get('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const { results } = await c.env.DB.prepare(
-    `SELECT id, platform, store_name, store_url, status, last_synced_at, last_sync_result, products_synced_count, created_at
-     FROM store_connections WHERE user_id = ? ORDER BY created_at DESC`
-  )
-    .bind(user.id)
-    .all()
-  return c.json({ stores: results })
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
+
+  const docs = await fsRunQuery({
+    parentPath: `users/${user.uid}`,
+    collectionId: 'storeConnections',
+    limit: 100,
+    idToken,
+  })
+
+  const stores = docs
+    .map((d) => ({
+      id: normalizeId(d._id),
+      platform: String(d.data.platform || ''),
+      store_name: String(d.data.storeName || ''),
+      store_url: d.data.storeUrl ? String(d.data.storeUrl) : null,
+      status: String(d.data.status || 'disconnected'),
+      last_synced_at: String(d.data.updatedAt || d.data.createdAt || ''),
+      last_sync_result: d.data.lastSyncResult ? String(d.data.lastSyncResult) : null,
+      products_synced_count: Number(d.data.productsSyncedCount ?? 0),
+      created_at: String(d.data.createdAt || new Date().toISOString()),
+    }))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+
+  return c.json({ stores })
 })
 
 // POST /api/stores - create a new store connection (tests it first)
-// body: { platform, store_name, store_url, api_key?, api_secret?, access_token? }
 api.post('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
   const body = await c.req.json().catch(() => null)
   if (!body || !body.platform || !body.store_name) {
@@ -40,50 +83,74 @@ api.post('/', async (c) => {
     store_url: body.store_url,
     api_key: body.api_key,
     api_secret: body.api_secret,
-    access_token: body.access_token
+    access_token: body.access_token,
   })
 
-  const result = await c.env.DB.prepare(
-    `INSERT INTO store_connections (user_id, platform, store_name, store_url, api_key, api_secret, access_token, status, last_sync_result, last_synced_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      user.id, body.platform, body.store_name, body.store_url || null,
-      body.api_key || null, body.api_secret || null, body.access_token || null,
-      testResult.success ? 'connected' : 'error',
-      testResult.message,
-      testResult.success ? new Date().toISOString() : null
+  const storeId = generateNumericId()
+  const docData: Record<string, unknown> = {
+    userId: user.uid,
+    platform: body.platform,
+    storeName: clamp(body.store_name, 160),
+    status: testResult.success ? 'connected' : 'error',
+    lastSyncResult: clamp(testResult.message || '', 500),
+    productsSyncedCount: 0,
+  }
+  if (body.store_url) docData.storeUrl = clamp(body.store_url, 300)
+
+  try {
+    await fsCreateDoc(
+      `users/${user.uid}/storeConnections/${storeId}`,
+      docData,
+      ['createdAt', 'updatedAt'],
+      idToken
     )
-    .run()
 
-  return c.json({
-    success: true,
-    id: result.meta.last_row_id,
-    connection_test: testResult
-  })
+    if (body.api_key || body.api_secret || body.access_token) {
+      transientCreds.set(credKey(user.uid, storeId), {
+        api_key: body.api_key || undefined,
+        api_secret: body.api_secret || undefined,
+        access_token: body.access_token || undefined,
+      })
+    }
+
+    return c.json({
+      success: true,
+      id: normalizeId(storeId),
+      connection_test: testResult,
+    })
+  } catch (err: any) {
+    if (err instanceof FirestoreApiError) {
+      return c.json({ error: err.message }, err.status === 403 ? 403 : 400)
+    }
+    return c.json({ error: err?.message || 'Failed to save store connection' }, 500)
+  }
 })
 
 // POST /api/stores/:id/test - re-test an existing connection
 api.post('/:id/test', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
-  const store = await c.env.DB.prepare('SELECT * FROM store_connections WHERE id = ? AND user_id = ?').bind(id, user.id).first()
-  if (!store) return c.json({ error: 'Store connection not found' }, 404)
+  const id = sanitizeDocId(c.req.param('id'))
+  const storeDoc = await fsGetDoc(`users/${user.uid}/storeConnections/${id}`, idToken).catch(() => null)
+  if (!storeDoc) return c.json({ error: 'Store connection not found' }, 404)
 
-  const testResult = await testStoreConnection(store.platform as string, {
-    store_url: store.store_url as string,
-    api_key: store.api_key as string,
-    api_secret: store.api_secret as string,
-    access_token: store.access_token as string
+  const creds = transientCreds.get(credKey(user.uid, id)) || {}
+  const testResult = await testStoreConnection(String(storeDoc.data.platform), {
+    store_url: storeDoc.data.storeUrl ? String(storeDoc.data.storeUrl) : undefined,
+    ...creds,
   })
 
-  await c.env.DB.prepare(
-    `UPDATE store_connections SET status = ?, last_sync_result = ?, last_synced_at = CURRENT_TIMESTAMP WHERE id = ?`
+  await fsUpdateDoc(
+    `users/${user.uid}/storeConnections/${id}`,
+    {
+      status: testResult.success ? 'connected' : 'error',
+      lastSyncResult: clamp(testResult.message || '', 500),
+    },
+    ['updatedAt'],
+    idToken
   )
-    .bind(testResult.success ? 'connected' : 'error', testResult.message, id)
-    .run()
 
   return c.json({ connection_test: testResult })
 })
@@ -91,63 +158,110 @@ api.post('/:id/test', async (c) => {
 // DELETE /api/stores/:id
 api.delete('/:id', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
-  await c.env.DB.prepare('DELETE FROM store_connections WHERE id = ? AND user_id = ?').bind(id, user.id).run()
-  await c.env.DB.prepare('DELETE FROM product_listings WHERE store_connection_id = ?').bind(id).run()
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
+
+  const id = sanitizeDocId(c.req.param('id'))
+  transientCreds.delete(credKey(user.uid, id))
+
+  const listings = await fsRunQuery({
+    parentPath: `users/${user.uid}`,
+    collectionId: 'productListings',
+    where: [{ field: 'storeConnectionId', op: 'EQUAL', value: id }],
+    limit: 200,
+    idToken,
+  }).catch(() => [])
+
+  const writes: FsCommitWrite[] = [{ type: 'delete', path: `users/${user.uid}/storeConnections/${id}` }]
+  for (const l of listings) {
+    writes.push({ type: 'delete', path: `users/${user.uid}/productListings/${l._id}` })
+  }
+  await fsCommit(writes, idToken)
   return c.json({ success: true })
 })
 
-// POST /api/stores/:id/sync - push all of the user's "pending" listings for this store (on-demand, no background jobs)
+// POST /api/stores/:id/sync - push pending/error listings for this store
 api.post('/:id/sync', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
-  const store = await c.env.DB.prepare('SELECT * FROM store_connections WHERE id = ? AND user_id = ?').bind(id, user.id).first()
-  if (!store) return c.json({ error: 'Store connection not found' }, 404)
+  const id = sanitizeDocId(c.req.param('id'))
+  const storeDoc = await fsGetDoc(`users/${user.uid}/storeConnections/${id}`, idToken).catch(() => null)
+  if (!storeDoc) return c.json({ error: 'Store connection not found' }, 404)
 
-  const { results: listings } = await c.env.DB.prepare(
-    `SELECT pl.*, p.title, p.description, p.main_image, p.price_min, p.currency, p.model_number
-     FROM product_listings pl JOIN products p ON p.id = pl.product_id
-     WHERE pl.store_connection_id = ? AND pl.sync_status IN ('pending', 'error')`
+  const allListings = await fsRunQuery({
+    parentPath: `users/${user.uid}`,
+    collectionId: 'productListings',
+    where: [{ field: 'storeConnectionId', op: 'EQUAL', value: id }],
+    limit: 200,
+    idToken,
+  })
+  const pendingListings = allListings.filter(
+    (l) => l.data.syncStatus === 'pending' || l.data.syncStatus === 'error'
   )
-    .bind(id)
-    .all()
 
+  const creds = transientCreds.get(credKey(user.uid, id)) || {}
   let synced = 0
   let failed = 0
-  for (const listing of listings as any[]) {
+
+  for (const listing of pendingListings) {
+    const product = await getProductById(listing.data.productId, idToken).catch(() => null)
+    if (!product) {
+      failed++
+      continue
+    }
     const result = await pushProductToStore(
-      store.platform as string,
-      { store_url: store.store_url as string, api_key: store.api_key as string, api_secret: store.api_secret as string, access_token: store.access_token as string },
-      { title: listing.title, description: listing.description, price: listing.listed_price || listing.price_min, currency: listing.currency, main_image: listing.main_image, sku: listing.model_number }
+      String(storeDoc.data.platform),
+      {
+        store_url: storeDoc.data.storeUrl ? String(storeDoc.data.storeUrl) : undefined,
+        ...creds,
+      },
+      {
+        title: product.title,
+        description: product.description,
+        price: Number(listing.data.listedPrice ?? product.price_min),
+        currency: product.currency,
+        main_image: product.main_image,
+        sku: product.model_number,
+      }
     )
+
     if (result.success) {
       synced++
-      await c.env.DB.prepare(
-        `UPDATE product_listings SET sync_status = 'synced', external_id = ?, external_url = ?, error_message = NULL, last_synced_at = CURRENT_TIMESTAMP WHERE id = ?`
-      )
-        .bind(result.external_id || null, result.external_url || null, listing.id)
-        .run()
+      const patch: Record<string, unknown> = {
+        syncStatus: 'synced',
+        errorMessage: '',
+      }
+      if (result.external_id) patch.externalId = clamp(result.external_id, 128)
+      if (result.external_url) patch.externalUrl = clamp(result.external_url, 500)
+      await fsUpdateDoc(`users/${user.uid}/productListings/${listing._id}`, patch, ['updatedAt'], idToken)
     } else {
       failed++
-      await c.env.DB.prepare(
-        `UPDATE product_listings SET sync_status = 'error', error_message = ?, last_synced_at = CURRENT_TIMESTAMP WHERE id = ?`
+      await fsUpdateDoc(
+        `users/${user.uid}/productListings/${listing._id}`,
+        {
+          syncStatus: 'error',
+          errorMessage: clamp(result.message || 'Sync failed', 500),
+        },
+        ['updatedAt'],
+        idToken
       )
-        .bind(result.message, listing.id)
-        .run()
     }
   }
 
   const summary = `Synced ${synced} product(s)${failed ? `, ${failed} failed` : ''}.`
-  await c.env.DB.prepare(
-    `UPDATE store_connections SET last_synced_at = CURRENT_TIMESTAMP, last_sync_result = ?, products_synced_count = products_synced_count + ? WHERE id = ?`
+  await fsUpdateDoc(
+    `users/${user.uid}/storeConnections/${id}`,
+    {
+      lastSyncResult: clamp(summary, 500),
+      productsSyncedCount: Number(storeDoc.data.productsSyncedCount ?? 0) + synced,
+    },
+    ['updatedAt'],
+    idToken
   )
-    .bind(summary, synced, id)
-    .run()
 
-  return c.json({ success: true, synced, failed, total: listings.length, summary })
+  return c.json({ success: true, synced, failed, total: pendingListings.length, summary })
 })
 
 export default api

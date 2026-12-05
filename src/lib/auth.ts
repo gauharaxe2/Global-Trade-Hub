@@ -1,4 +1,4 @@
-// Lightweight auth utilities using Web Crypto API (Cloudflare Workers compatible)
+// Lightweight utility helpers using the standard Web Crypto API
 
 export async function hashPassword(password: string): Promise<string> {
   const encoder = new TextEncoder()

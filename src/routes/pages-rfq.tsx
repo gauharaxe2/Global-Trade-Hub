@@ -1,11 +1,15 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import { listCategories } from '../lib/firestore-data'
 
-type Bindings = { DB: D1Database }
-const pages = new Hono<{ Bindings: Bindings }>()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/rfq', async (c) => {
-  const categories = await c.env.DB.prepare(`SELECT id, name, slug FROM categories WHERE parent_id IS NULL ORDER BY sort_order ASC`).all()
+  const allCategories = await listCategories()
+  const categories = {
+    results: allCategories.filter((cat) => cat.parent_id === null),
+  }
 
   const content = `
   <div class="max-w-7xl mx-auto px-4 py-6">

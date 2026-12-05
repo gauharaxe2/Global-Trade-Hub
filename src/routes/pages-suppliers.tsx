@@ -1,12 +1,18 @@
 import { Hono } from 'hono'
 import { layout } from '../lib/layout'
 import { placeholderImg } from './pages-home'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import { getSupplierBySlug, listActiveProducts, listSuppliers } from '../lib/firestore-data'
 
-type Bindings = { DB: D1Database }
-const pages = new Hono<{ Bindings: Bindings }>()
+const pages = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
 pages.get('/suppliers', async (c) => {
-  const countries = await c.env.DB.prepare(`SELECT DISTINCT country FROM suppliers ORDER BY country ASC`).all()
+  const allSuppliers = await listSuppliers()
+  const countries = {
+    results: Array.from(new Set(allSuppliers.map((s) => s.country).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b))
+      .map((country) => ({ country })),
+  }
 
   const content = `
   <div class="max-w-7xl mx-auto px-4 py-6">
@@ -63,7 +69,7 @@ pages.get('/suppliers', async (c) => {
 
 pages.get('/suppliers/:slug', async (c) => {
   const slug = c.req.param('slug')
-  const supplier = await c.env.DB.prepare(`SELECT * FROM suppliers WHERE slug = ?`).bind(slug).first()
+  const supplier = await getSupplierBySlug(slug)
 
   if (!supplier) {
     return c.html(
@@ -76,12 +82,10 @@ pages.get('/suppliers/:slug', async (c) => {
     )
   }
 
-  const { results: products } = await c.env.DB.prepare(
-    `SELECT id, title, slug, main_image, price_min, price_max, currency, rating, min_order_qty, unit
-     FROM products WHERE supplier_id = ? AND status='active' ORDER BY created_at DESC`
-  )
-    .bind(supplier.id)
-    .all()
+  const allProducts = await listActiveProducts()
+  const products = allProducts
+    .filter((p) => String(p.supplier_id) === String(supplier.id))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
 
   let certs: string[] = []
   try {

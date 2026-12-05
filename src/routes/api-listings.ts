@@ -1,67 +1,123 @@
 import { Hono } from 'hono'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import {
+  fsCreateDoc,
+  fsDeleteDoc,
+  fsGetDoc,
+  fsRunQuery,
+  generateNumericId,
+  getProductById,
+  nonNeg,
+  normalizeId,
+  sanitizeDocId,
+} from '../lib/firestore-data'
+import { FirestoreApiError } from '../lib/firestore-rest'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
-// GET /api/listings - all listings for current user's products/stores
+// GET /api/listings - all listings for current user's connected stores
 api.get('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
-  // Sellers see listings for their own products; buyers/dropshippers see listings for sourced products they imported
-  const supplier = await c.env.DB.prepare('SELECT id FROM suppliers WHERE user_id = ?').bind(user.id).first()
+  const [listingDocs, storeDocs] = await Promise.all([
+    fsRunQuery({
+      parentPath: `users/${user.uid}`,
+      collectionId: 'productListings',
+      limit: 200,
+      idToken,
+    }),
+    fsRunQuery({
+      parentPath: `users/${user.uid}`,
+      collectionId: 'storeConnections',
+      limit: 100,
+      idToken,
+    }),
+  ])
 
-  let sql: string
-  let params: any[]
-  if (supplier) {
-    sql = `SELECT pl.*, p.title as product_title, p.main_image, sc.platform, sc.store_name
-           FROM product_listings pl
-           JOIN products p ON p.id = pl.product_id
-           JOIN store_connections sc ON sc.id = pl.store_connection_id
-           WHERE p.supplier_id = ? ORDER BY pl.created_at DESC`
-    params = [supplier.id]
-  } else {
-    sql = `SELECT pl.*, p.title as product_title, p.main_image, sc.platform, sc.store_name
-           FROM product_listings pl
-           JOIN products p ON p.id = pl.product_id
-           JOIN store_connections sc ON sc.id = pl.store_connection_id
-           WHERE sc.user_id = ? ORDER BY pl.created_at DESC`
-    params = [user.id]
-  }
+  const storeMap = new Map(storeDocs.map((s) => [s._id, s.data]))
 
-  const { results } = await c.env.DB.prepare(sql).bind(...params).all()
-  return c.json({ listings: results })
+  const listings = await Promise.all(
+    listingDocs.map(async (d) => {
+      const product = await getProductById(d.data.productId, idToken).catch(() => null)
+      const store = storeMap.get(String(d.data.storeConnectionId))
+      return {
+        id: normalizeId(d._id),
+        product_id: normalizeId(d.data.productId),
+        store_connection_id: normalizeId(d.data.storeConnectionId),
+        external_id: d.data.externalId ? String(d.data.externalId) : null,
+        external_url: d.data.externalUrl ? String(d.data.externalUrl) : null,
+        listed_price: d.data.listedPrice != null ? Number(d.data.listedPrice) : product?.price_min ?? 0,
+        sync_status: String(d.data.syncStatus || 'pending'),
+        error_message: d.data.errorMessage ? String(d.data.errorMessage) : null,
+        last_synced_at: String(d.data.updatedAt || ''),
+        created_at: String(d.data.createdAt || new Date().toISOString()),
+        product_title: product?.title || 'Product',
+        main_image: product?.main_image || '',
+        platform: String(store?.platform || ''),
+        store_name: String(store?.storeName || 'Store'),
+      }
+    })
+  )
+
+  listings.sort((a, b) => b.created_at.localeCompare(a.created_at))
+  return c.json({ listings })
 })
 
-// POST /api/listings - create a listing (link a product to a store connection), sync_status starts 'pending'
-// body: { product_id, store_connection_id, listed_price? }
+// POST /api/listings - link a product to a store connection
 api.post('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
   const body = await c.req.json().catch(() => null)
   if (!body || !body.product_id || !body.store_connection_id) {
     return c.json({ error: 'product_id and store_connection_id required' }, 400)
   }
 
-  const store = await c.env.DB.prepare('SELECT id FROM store_connections WHERE id = ? AND user_id = ?')
-    .bind(body.store_connection_id, user.id)
-    .first()
-  if (!store) return c.json({ error: 'Store connection not found' }, 404)
+  const productId = sanitizeDocId(body.product_id)
+  const storeConnectionId = sanitizeDocId(body.store_connection_id)
 
-  const product = await c.env.DB.prepare('SELECT id, price_min FROM products WHERE id = ?').bind(body.product_id).first()
+  const [storeDoc, product, existingListings] = await Promise.all([
+    fsGetDoc(`users/${user.uid}/storeConnections/${storeConnectionId}`, idToken).catch(() => null),
+    getProductById(productId, idToken),
+    fsRunQuery({
+      parentPath: `users/${user.uid}`,
+      collectionId: 'productListings',
+      where: [
+        { field: 'storeConnectionId', op: 'EQUAL', value: storeConnectionId },
+        { field: 'productId', op: 'EQUAL', value: productId },
+      ],
+      limit: 1,
+      idToken,
+    }).catch(() => []),
+  ])
+
+  if (!storeDoc) return c.json({ error: 'Store connection not found' }, 404)
   if (!product) return c.json({ error: 'Product not found' }, 404)
+  if (existingListings.length > 0) {
+    return c.json({ error: 'This product is already listed on that store.' }, 409)
+  }
 
+  const listingId = generateNumericId()
   try {
-    const result = await c.env.DB.prepare(
-      `INSERT INTO product_listings (product_id, store_connection_id, listed_price, sync_status) VALUES (?, ?, ?, 'pending')`
+    await fsCreateDoc(
+      `users/${user.uid}/productListings/${listingId}`,
+      {
+        userId: user.uid,
+        productId,
+        storeConnectionId,
+        listedPrice: nonNeg(body.listed_price ?? product.price_min, product.price_min),
+        syncStatus: 'pending',
+      },
+      ['createdAt', 'updatedAt'],
+      idToken
     )
-      .bind(body.product_id, body.store_connection_id, body.listed_price || product.price_min)
-      .run()
-    return c.json({ success: true, id: result.meta.last_row_id })
+    return c.json({ success: true, id: normalizeId(listingId) })
   } catch (err: any) {
-    if (String(err.message || '').includes('UNIQUE')) {
-      return c.json({ error: 'This product is already listed on that store.' }, 409)
+    if (err instanceof FirestoreApiError) {
+      return c.json({ error: err.message }, err.status === 403 ? 403 : 400)
     }
     return c.json({ error: 'Failed to create listing' }, 500)
   }
@@ -70,17 +126,14 @@ api.post('/', async (c) => {
 // DELETE /api/listings/:id
 api.delete('/:id', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
-  const id = parseInt(c.req.param('id'))
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
-  const listing = await c.env.DB.prepare(
-    `SELECT pl.id FROM product_listings pl JOIN store_connections sc ON sc.id = pl.store_connection_id WHERE pl.id = ? AND sc.user_id = ?`
-  )
-    .bind(id, user.id)
-    .first()
-  if (!listing) return c.json({ error: 'Listing not found' }, 404)
+  const id = sanitizeDocId(c.req.param('id'))
+  const existing = await fsGetDoc(`users/${user.uid}/productListings/${id}`, idToken).catch(() => null)
+  if (!existing) return c.json({ error: 'Listing not found' }, 404)
 
-  await c.env.DB.prepare('DELETE FROM product_listings WHERE id = ?').bind(id).run()
+  await fsDeleteDoc(`users/${user.uid}/productListings/${id}`, idToken)
   return c.json({ success: true })
 })
 

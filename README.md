@@ -1,7 +1,7 @@
-# GlobalTrade Hub
+# Axe's Era Trade HUB
 
 ## Project Overview
-- **Name**: GlobalTrade Hub
+- **Name**: Axe's Era Trade HUB
 - **Goal**: A professional, global-scale B2B e-commerce marketplace connecting **Manufacturers**, **Wholesalers**, **Dropshippers**, and general **Buyers** across 190+ countries.
 - **Core Features**:
   - Multi-role accounts (Buyer, Dropshipper, Manufacturer, Wholesaler)

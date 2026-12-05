@@ -30,8 +30,8 @@ document.getElementById('google-login-btn')?.addEventListener('click', async (e)
   btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Signing in...';
   errBox.classList.add('hidden');
   try {
-    const { idToken } = await window.GTHFirebase.signInWithGoogle();
-    await axios.post('/api/auth/firebase', { idToken });
+    const { idToken, refreshToken } = await window.GTHFirebase.signInWithGoogle();
+    await axios.post('/api/auth/firebase', { idToken, refreshToken });
     window.location.href = redirect;
   } catch (err) {
     errBox.textContent = err.response?.data?.error || err.message || 'Google sign-in failed';

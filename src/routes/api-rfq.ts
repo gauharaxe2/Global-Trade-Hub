@@ -1,105 +1,162 @@
 import { Hono } from 'hono'
+import type { AppBindings, AppVariables } from '../lib/middleware'
+import {
+  clamp,
+  fsCreateDoc,
+  fsGetDoc,
+  fsUpdateDoc,
+  generateNumericId,
+  getRfqWithQuotes,
+  getSupplierByOwnerUid,
+  listCategories,
+  listOpenRfqs,
+  listUserRfqs,
+  nonNeg,
+  normalizeId,
+  sanitizeDocId,
+} from '../lib/firestore-data'
+import { FirestoreApiError } from '../lib/firestore-rest'
 
-type Bindings = { DB: D1Database }
-const api = new Hono<{ Bindings: Bindings }>()
+const api = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>()
 
-// GET /api/rfq - list open RFQs (for suppliers to browse) or buyer's own RFQs
+// GET /api/rfq - list open RFQs or buyer's own RFQs
 api.get('/', async (c) => {
   const user = c.get('user')
+  const idToken = c.get('idToken')
   const mine = c.req.query('mine')
 
-  if (mine === '1' && user) {
-    const { results } = await c.env.DB.prepare(
-      `SELECT r.*, c.name as category_name FROM rfqs r LEFT JOIN categories c ON c.id = r.category_id
-       WHERE r.buyer_id = ? ORDER BY r.created_at DESC`
-    )
-      .bind(user.id)
-      .all()
-    return c.json({ rfqs: results })
+  const categories = await listCategories()
+  const catMap = new Map(categories.map((cat) => [String(cat.id), cat.name]))
+
+  if (mine === '1' && user && idToken) {
+    const rows = await listUserRfqs(user.uid, idToken)
+    return c.json({
+      rfqs: rows.map((r) => ({
+        ...r,
+        category_name: r.category_id != null ? catMap.get(String(r.category_id)) || null : null,
+      })),
+    })
   }
 
-  const page = parseInt(c.req.query('page') || '1')
-  const limit = Math.min(parseInt(c.req.query('limit') || '20'), 60)
+  const page = Math.max(1, parseInt(c.req.query('page') || '1') || 1)
+  const limit = Math.min(Math.max(1, parseInt(c.req.query('limit') || '20') || 20), 60)
   const offset = (page - 1) * limit
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT r.*, c.name as category_name, u.company_name as buyer_company, u.country as buyer_country
-     FROM rfqs r LEFT JOIN categories c ON c.id = r.category_id JOIN users u ON u.id = r.buyer_id
-     WHERE r.status = 'open' ORDER BY r.created_at DESC LIMIT ? OFFSET ?`
-  )
-    .bind(limit, offset)
-    .all()
+  const all = await listOpenRfqs()
+  const slice = all.slice(offset, offset + limit).map((r) => ({
+    ...r,
+    category_name: r.category_id != null ? catMap.get(String(r.category_id)) || null : null,
+  }))
 
-  const countRes = await c.env.DB.prepare(`SELECT COUNT(*) as total FROM rfqs WHERE status='open'`).first()
-
-  return c.json({ rfqs: results, total: countRes?.total || 0 })
+  return c.json({ rfqs: slice, total: all.length })
 })
 
 // GET /api/rfq/:id
 api.get('/:id', async (c) => {
-  const id = parseInt(c.req.param('id'))
-  const rfq = await c.env.DB.prepare(
-    `SELECT r.*, c.name as category_name, u.company_name as buyer_company, u.full_name as buyer_name, u.country as buyer_country
-     FROM rfqs r LEFT JOIN categories c ON c.id = r.category_id JOIN users u ON u.id = r.buyer_id WHERE r.id = ?`
-  )
-    .bind(id)
-    .first()
-  if (!rfq) return c.json({ error: 'RFQ not found' }, 404)
+  const user = c.get('user')
+  const idToken = c.get('idToken')
+  const id = sanitizeDocId(c.req.param('id'))
+  if (!id) return c.json({ error: 'RFQ not found' }, 404)
 
-  const { results: quotes } = await c.env.DB.prepare(
-    `SELECT q.*, s.company_name as supplier_name, s.slug as supplier_slug, s.verified_badge, s.rating, s.country as supplier_country
-     FROM rfq_quotes q JOIN suppliers s ON s.id = q.supplier_id WHERE q.rfq_id = ? ORDER BY q.created_at DESC`
-  )
-    .bind(id)
-    .all()
+  const result = await getRfqWithQuotes(id, idToken, user?.uid)
+  if (!result) return c.json({ error: 'RFQ not found' }, 404)
 
-  return c.json({ rfq, quotes })
+  return c.json(result)
 })
 
 // POST /api/rfq - create RFQ (buyer/dropshipper)
 api.post('/', async (c) => {
   const user = c.get('user')
-  if (!user) return c.json({ error: 'Login required' }, 401)
+  const idToken = c.get('idToken')
+  if (!user || !idToken) return c.json({ error: 'Login required' }, 401)
 
   const body = await c.req.json().catch(() => null)
-  if (!body || !body.title || !body.quantity) return c.json({ error: 'title and quantity required' }, 400)
+  if (!body || !body.title || !body.quantity) {
+    return c.json({ error: 'title and quantity required' }, 400)
+  }
 
-  const result = await c.env.DB.prepare(
-    `INSERT INTO rfqs (buyer_id, title, category_id, description, quantity, unit, target_price, budget_max, destination_country, deadline)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      user.id, body.title, body.category_id || null, body.description || '', body.quantity,
-      body.unit || 'piece', body.target_price || null, body.budget_max || null,
-      body.destination_country || user.country || '', body.deadline || null
-    )
-    .run()
+  const qty = Math.max(1, Math.floor(Number(body.quantity)))
+  if (!Number.isFinite(qty) || qty < 1) return c.json({ error: 'Valid quantity required' }, 400)
 
-  return c.json({ success: true, id: result.meta.last_row_id })
+  const rfqId = generateNumericId()
+  const data: Record<string, unknown> = {
+    id: rfqId,
+    buyerUid: user.uid,
+    title: clamp(body.title, 200),
+    description: clamp(body.description || '', 4000),
+    quantity: qty,
+    unit: clamp(body.unit || 'piece', 40),
+    destinationCountry: clamp(body.destination_country || user.country || '', 80),
+    status: 'open',
+    quotesCount: 0,
+  }
+  if (body.category_id) data.categoryId = sanitizeDocId(body.category_id)
+  if (body.target_price !== undefined && body.target_price !== null && body.target_price !== '') {
+    data.targetPrice = nonNeg(body.target_price, 0)
+  }
+  if (body.budget_max !== undefined && body.budget_max !== null && body.budget_max !== '') {
+    data.budgetMax = nonNeg(body.budget_max, 0)
+  }
+
+  try {
+    await fsCreateDoc(`rfqs/${rfqId}`, data, ['createdAt', 'updatedAt'], idToken)
+    return c.json({ success: true, id: normalizeId(rfqId) })
+  } catch (err: any) {
+    if (err instanceof FirestoreApiError) {
+      return c.json({ error: err.message }, err.status === 403 ? 403 : 400)
+    }
+    return c.json({ error: err?.message || 'Failed to create RFQ' }, 500)
+  }
 })
 
 // POST /api/rfq/:id/quotes - supplier submits a quote
 api.post('/:id/quotes', async (c) => {
   const user = c.get('user')
-  if (!user || !['manufacturer', 'wholesaler'].includes(user.role)) {
+  const idToken = c.get('idToken')
+  if (!user || !idToken || !['manufacturer', 'wholesaler'].includes(user.role)) {
     return c.json({ error: 'Seller account required' }, 403)
   }
-  const rfqId = parseInt(c.req.param('id'))
-  const supplier = await c.env.DB.prepare('SELECT id FROM suppliers WHERE user_id = ?').bind(user.id).first()
+
+  const rfqId = sanitizeDocId(c.req.param('id'))
+  if (!rfqId) return c.json({ error: 'Invalid RFQ ID' }, 400)
+
+  const supplier = await getSupplierByOwnerUid(user.uid, idToken)
   if (!supplier) return c.json({ error: 'Supplier profile not found' }, 404)
 
   const body = await c.req.json().catch(() => null)
-  if (!body || !body.price) return c.json({ error: 'price required' }, 400)
+  if (!body || body.price === undefined || body.price === null || body.price === '') {
+    return c.json({ error: 'price required' }, 400)
+  }
 
-  await c.env.DB.prepare(
-    `INSERT INTO rfq_quotes (rfq_id, supplier_id, price, lead_time, message) VALUES (?, ?, ?, ?, ?)`
-  )
-    .bind(rfqId, supplier.id, body.price, body.lead_time || '', body.message || '')
-    .run()
+  const rfqDoc = await fsGetDoc(`rfqs/${rfqId}`, idToken).catch(() => null)
+  if (!rfqDoc) return c.json({ error: 'RFQ not found in Firestore' }, 404)
+  if (rfqDoc.data.status !== 'open') return c.json({ error: 'RFQ is no longer open' }, 400)
 
-  await c.env.DB.prepare('UPDATE rfqs SET quotes_count = quotes_count + 1 WHERE id = ?').bind(rfqId).run()
+  const quoteId = generateNumericId()
+  const quoteData: Record<string, unknown> = {
+    rfqId,
+    buyerUid: String(rfqDoc.data.buyerUid),
+    supplierId: String(supplier.id),
+    supplierUid: user.uid,
+    price: nonNeg(body.price, 0),
+    status: 'pending',
+  }
+  if (body.lead_time) quoteData.leadTime = clamp(body.lead_time, 80)
+  if (body.message) quoteData.message = clamp(body.message, 2000)
 
-  return c.json({ success: true })
+  try {
+    await fsCreateDoc(`rfqs/${rfqId}/quotes/${quoteId}`, quoteData, ['createdAt'], idToken)
+    if (user.is_admin) {
+      const nextCount = Number(rfqDoc.data.quotesCount ?? 0) + 1
+      await fsUpdateDoc(`rfqs/${rfqId}`, { quotesCount: nextCount }, ['updatedAt'], idToken).catch(() => {})
+    }
+    return c.json({ success: true, id: normalizeId(quoteId) })
+  } catch (err: any) {
+    if (err instanceof FirestoreApiError) {
+      return c.json({ error: err.message }, err.status === 403 ? 403 : 400)
+    }
+    return c.json({ error: err?.message || 'Failed to submit quote' }, 500)
+  }
 })
 
 export default api

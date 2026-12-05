@@ -49,8 +49,12 @@ document.getElementById('google-register-btn')?.addEventListener('click', async 
   btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Signing in...';
   errBox.classList.add('hidden');
   try {
-    const { idToken } = await window.GTHFirebase.signInWithGoogle(role);
-    await axios.post('/api/auth/firebase', { idToken, role });
+    const form = document.getElementById('register-form');
+    const company_name = form?.querySelector('[name="company_name"]')?.value?.trim() || undefined;
+    const country = form?.querySelector('[name="country"]')?.value?.trim() || undefined;
+    const phone = form?.querySelector('[name="phone"]')?.value?.trim() || undefined;
+    const { idToken, refreshToken } = await window.GTHFirebase.signInWithGoogle(role);
+    await axios.post('/api/auth/firebase', { idToken, refreshToken, role, company_name, country, phone });
     window.location.href = '/dashboard';
   } catch (err) {
     errBox.textContent = err.response?.data?.error || err.message || 'Google sign-in failed';
